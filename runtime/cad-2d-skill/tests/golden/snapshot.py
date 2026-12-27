@@ -124,7 +124,7 @@ def semantic_snapshot(dxf_path: Path, audit_path: Path) -> dict[str, object]:
         dimensions.append(
             {
                 "id": record["semantic_id"],
-                "display": str(entity.dxf.get("text", "")),
+                "display": _dimension_display(entity, record),
                 "measurement_mm": _stable_number(entity.get_measurement()),
             }
         )
@@ -236,6 +236,20 @@ def _routed_entities(
         raise ValueError(
             f"semantic inventory handle is absent from final DXF: {error.args[0]}"
         ) from error
+
+
+def _dimension_display(dimension, record: dict[str, object]) -> str:
+    """Read measured text from the final display block, retaining literal overrides."""
+    value = str(dimension.dxf.get("text", "") or "")
+    if value and value.count("<>") != 1:
+        return value
+    block = dimension.get_geometry_block()
+    labels = tuple(e for e in (() if block is None else block) if e.dxftype() in {"TEXT", "MTEXT"})
+    displayed = _single_text(labels, record)
+    prefix, _, suffix = value.partition("<>")
+    if not displayed or "<>" in displayed or not displayed.startswith(prefix) or not displayed.endswith(suffix):
+        raise ValueError(f"inconsistent dimension display: {record['semantic_id']}")
+    return displayed
 
 
 def _single_text(actual: tuple[object, ...], record: dict[str, object]) -> str:

@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 import hashlib
 from collections.abc import Iterator
 import json
+from math import isclose, isfinite
 import os
 from pathlib import Path
 import re
@@ -914,6 +915,41 @@ def resolve_wwtp_preferences(
     }
 
 
+def dimension_callout_text(doc: Any, dim: Any) -> str:
+    """Read literal callouts or a verified, plotted native measurement from a reopened DXF."""
+    raw = str(dim.dxf.get("text", "") or "")
+    if raw and "<>" not in raw:
+        # Older sheets and compound hole/PCD callouts use literal overrides.
+        return raw.strip()
+    if dim.dimtype not in {0, 1, 3, 4}:
+        return ""
+
+    from cad_skill_core.inspection.dimension_evidence import inspect_dimension_text
+    from cad_skill_core.revision.post_verify import resolve_effective_dimlfac
+
+    try:
+        factor = resolve_effective_dimlfac(doc, dim)
+        measured = float(dim.get_measurement()) * factor
+        if not isfinite(measured) or measured <= 0:
+            return ""
+        observation = {
+            "handle": dim.dxf.handle, "dimtype": dim.dimtype, "raw_text": raw,
+            "dimlfac": factor, "measured_geometry_value": measured,
+        }
+        pending = []
+        _, _, printed = inspect_dimension_text(doc, dim, observation, pending)
+    except (ezdxf.DXFError, AttributeError, ArithmeticError, TypeError, ValueError):
+        # Broken definition points or a missing DIMSTYLE cannot establish a habit.
+        return ""
+    if pending or "label_conflict" in observation or printed is None:
+        return ""
+    # Allow only rounding at the precision declared by the dimension style.
+    decimals = observation.get("display_decimals", 8)
+    if not isclose(printed, measured, rel_tol=0, abs_tol=0.5 * 10 ** -decimals):
+        return ""
+    return observation["rendered_text"]
+
+
 def extract_habits_from_sample_dxf(
     dxf_path: Path | str,
     *,
@@ -947,9 +983,9 @@ def extract_habits_from_sample_dxf(
             ins = ent.dxf.insert
             texts.append((ent.plain_text().strip(), float(ins.x), float(ins.y)))
         elif dt == "DIMENSION":
-            raw_t = str(ent.dxf.get("text", "")).strip()
-            if raw_t:
-                dim_texts.append(raw_t)
+            callout = dimension_callout_text(doc, ent)
+            if callout:
+                dim_texts.append(callout)
             if ent.dxf.hasattr("text_midpoint"):
                 tm = ent.dxf.text_midpoint
                 dtype = int(ent.dxf.get("dimtype", 0)) & 7

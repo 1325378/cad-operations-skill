@@ -29,6 +29,7 @@ from cad_skill_core.revision.post_verify import (
 )
 from cad_skill_core.standards.preference_memory import (
     default_preference_memory_path,
+    dimension_callout_text,
     load_preference_store,
     teach_preferences_from_text,
 )
@@ -61,12 +62,11 @@ def inspect_reopened_flange_dxf(dxf_path: Path | str, *, scale_str: str = "1:1")
     bolt = detect_bolt_circle_summary_mm(ents, scale_mm=inv_scale)
     no_dup_ok, no_dup_detail = _verify_no_duplicate_pcd_dimension(ents, scale_mm=1.0, tol_mm=0.30)
 
-    dim_labels: list[str] = []
-    for ent in ents:
-        if ent.dxftype() == "DIMENSION":
-            t = str(ent.dxf.get("text", "")).strip()
-            if t and t != "<>":
-                dim_labels.append(t)
+    dim_text = {
+        ent.dxf.handle: dimension_callout_text(doc, ent)
+        for ent in ents if ent.dxftype() == "DIMENSION"
+    }
+    dim_labels = [label for label in dim_text.values() if label]
 
     combined_re = re.compile(
         r"(?P<cnt>\d+)\s*[×xX*-]\s*[⌀∅ØøΦφ]?\s*(?P<hd>\d+(?:\.\d+)?)"
@@ -94,13 +94,14 @@ def inspect_reopened_flange_dxf(dxf_path: Path | str, *, scale_str: str = "1:1")
             if m_s:
                 callout_cnt = int(m_s.group("cnt"))
                 callout_hd = float(m_s.group("hd"))
-                # Verify separate PCD dimension exists on the sheet
-                if bolt is not None and any(
-                    lbl2 != lbl and re.fullmatch(rf"[⌀∅ØøΦφ]?\s*{bolt['pcd_mm']:g}", lbl2.strip())
-                    for lbl2 in dim_labels
-                ):
-                    callout_style = "count_x_dia_separate_pcd"
-                    callout_pcd = bolt["pcd_mm"]
+                # Read the independent printed pitch diameter, including trailing decimals.
+                if bolt is not None:
+                    for label in dim_labels:
+                        pitch = re.fullmatch(r"[⌀∅ØøΦφ]?\s*(\d+(?:\.\d+)?)", label)
+                        if pitch and isclose(float(pitch[1]), bolt["pcd_mm"], abs_tol=1e-7):
+                            callout_style = "count_x_dia_separate_pcd"
+                            callout_pcd = float(pitch[1])
+                            break
                 break
 
     # Measure leader & datum side on the reopened DXF relative to each view's OUTLINE X-center
@@ -111,13 +112,13 @@ def inspect_reopened_flange_dxf(dxf_path: Path | str, *, scale_str: str = "1:1")
     for ent in ents:
         dt = ent.dxftype()
         if dt == "DIMENSION" and (int(ent.dxf.get("dimtype", 0)) & 7) in {3, 4} and ent.dxf.hasattr("text_midpoint") and cxs:
-            raw_t = str(ent.dxf.get("text", "")).strip()
+            callout = dim_text[ent.dxf.handle]
             lx = float(ent.dxf.text_midpoint.x)
             anchor_x = lx
             if ent.dxf.hasattr("defpoint") and ent.dxf.hasattr("defpoint4"):
                 anchor_x = 0.5 * (float(ent.dxf.defpoint.x) + float(ent.dxf.defpoint4.x))
             # Match against the cluster of the bolt-circle center if available for hole callouts
-            if "×" in raw_t and bolt is not None:
+            if "×" in callout and bolt is not None:
                 rcx = bolt["center_mm"][0] * sheet_scale
                 hole_callout_side = "right" if anchor_x >= rcx else "left"
                 side_votes.append(hole_callout_side)

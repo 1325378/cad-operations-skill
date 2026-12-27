@@ -87,6 +87,28 @@ def test_flange_assembly_matches_reviewed_semantics(tmp_path, monkeypatch) -> No
         assert (task / "output" / f"drawing{suffix}").stat().st_size > 0
 
 
+def test_measured_dimension_matches_reviewed_value_and_detects_stale_block(
+    generated_partial_flange, tmp_path
+) -> None:
+    from tests.golden.snapshot import semantic_snapshot
+
+    task, audit_path = generated_partial_flange
+    path = task / "output" / "drawing.dxf"
+    doc = ezdxf.readfile(path)
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    record = next(r for r in audit["semantic_inventory"] if r["semantic_kind"] == "dimension")
+    dim = doc.entitydb[record["handles"][0]]
+    assert dim.dxf.text == "<>"
+    assert dim.dxf.actual_measurement == pytest.approx(dim.get_measurement())
+    assert dim.get_measurement() * dim.override().get("dimlfac", 1.0) == pytest.approx(100)
+    assert semantic_snapshot(path, audit_path)["semantics"]["dimensions"][0]["display"] == "100"
+    label = dim.get_geometry_block().query("MTEXT").first
+    label.text = "999"
+    altered = tmp_path / "stale-label.dxf"
+    doc.saveas(altered)
+    assert semantic_snapshot(altered, audit_path)["semantics"]["dimensions"][0]["display"] == "999"
+
+
 def test_flange_assembly_without_autocad_is_truthfully_partial(tmp_path) -> None:
     task = copy_example("flange-assembly", tmp_path)
 

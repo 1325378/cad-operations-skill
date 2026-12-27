@@ -8,7 +8,9 @@ import pytest
 from pypdf import PdfReader
 
 from cad_skill_core.cad_drivers import native_ops, roundtrip, vector_pdf_delivery as plots
-from cad_skill_core.dxf_safety import read_dxf_readonly_cached, readonly_dxf_parse_scope
+from cad_skill_core.dxf_metadata import save_dxf
+from cad_skill_core.dxf_safety import parse_dxf_bytes, read_dxf_readonly_cached, readonly_dxf_parse_scope
+from cad_skill_core.writer_copy import check_writer_fields
 
 
 def _plate(tmp_path):
@@ -24,7 +26,7 @@ def _plate(tmp_path):
     return path
 
 
-def _simulated_pair(tmp_path, monkeypatch, source, *, large=False, alter=None):
+def _simulated_pair(tmp_path, monkeypatch, source, *, large=False, alter=None, reintroduce_fields=False):
     pair = {name: tmp_path / name for name in ("dxf2dwg", "dwg2dxf")}
     for exe in pair.values():
         exe.write_bytes(b"fixture")
@@ -34,22 +36,33 @@ def _simulated_pair(tmp_path, monkeypatch, source, *, large=False, alter=None):
                         lambda **kw: {"active_driver": "libredwg", "export_ready": True})
     original = subprocess.run
     calls = []
+    encoded = None
 
     def convert(args, *more, **kwargs):
+        nonlocal encoded
         if args[0] not in {str(p) for p in pair.values()}:
             return original(args, *more, **kwargs)
         calls.append(Path(args[0]).name)
         target = Path(args[args.index("-o") + 1])
         if calls[-1] == "dxf2dwg":
+            # Capture the encoder's actual staged input. Reading the original
+            # again loses the export transformations made on the private copy.
+            assert source.is_file()
+            encoded = Path(args[-1]).read_bytes()
+            check_writer_fields(encoded)
             target.write_bytes(b"AC1027" + bytes(80))
         else:
             # An independent readback that can be distinguished from the source
             # without changing plotted geometry or render order.
-            doc = ezdxf.readfile(source, encoding=None)
+            assert encoded is not None
+            doc = parse_dxf_bytes(encoded)
             doc.layers.add("READBACK_ONLY")
             if alter is not None:
                 alter(doc)
-            doc.saveas(target)
+            if reintroduce_fields:
+                doc.saveas(target)
+            else:
+                save_dxf(doc, target)
             if large:
                 # Valid DXF comment groups avoid a 10,000-object test fixture.
                 comment = b"999\n" + b"z" * 180 + b"\n"
@@ -58,6 +71,21 @@ def _simulated_pair(tmp_path, monkeypatch, source, *, large=False, alter=None):
         return subprocess.CompletedProcess(args, 0)
     monkeypatch.setattr(subprocess, "run", convert)
     return calls
+
+
+def test_reintroduced_writer_fields_fail_before_publication_or_caching(tmp_path, monkeypatch):
+    source = _plate(tmp_path)
+    original = source.read_bytes()
+    calls = _simulated_pair(tmp_path, monkeypatch, source, reintroduce_fields=True)
+    for folder in ("first", "retry"):
+        dest = tmp_path / folder
+        report = plots.run_opensource_vector_delivery_verification(source, dest)
+        check = report["checks"]["dwg_reopen_audit"]
+        assert report["status"] == check["status"] == "failed"
+        assert "自动写入字段" in check["summary"]
+        assert not (dest / "plate.dwg").exists()
+        assert source.read_bytes() == original
+    assert calls == ["dxf2dwg", "dwg2dxf"] * 2
 
 
 @pytest.mark.parametrize("large", [False, True])

@@ -13,8 +13,10 @@ from pathlib import Path
 
 import ezdxf
 from fastapi.testclient import TestClient
+import pytest
 
 from cad_skill_core.benchmark.learning_eval import (
+    inspect_reopened_flange_dxf,
     run_paired_preference_evaluation,
     run_three_step_delivery_acceptance,
 )
@@ -30,6 +32,7 @@ from cad_skill_core.revision.post_verify import verify_revision_post_conditions
 from cad_skill_core.standards.preference_memory import (
     classify_feedback_scope,
     default_preference_memory_path,
+    extract_habits_from_sample_dxf,
     learn_preferences_from_sample_dxf,
     load_preference_store,
     teach_preferences_from_text,
@@ -107,6 +110,64 @@ def _make_flange_dxf_with_separate_pcd(
     }
 
 
+@pytest.mark.parametrize("fault", [
+    None, "wrong_count", "wrong_display", "invalid_label", "invalid_override", "wrong_scale",
+    "hidden", "missing_style", "zero_span", "missing_block",
+])
+def test_measured_flange_callouts_require_verified_display(tmp_path: Path, fault: str | None) -> None:
+    """Learn and evaluate the printed 1:2 flange, never the placeholder or stale display block."""
+    from math import cos, pi, sin
+
+    doc = ezdxf.new("R2018", units=4)
+    style = doc.dimstyles.get("Standard")
+    style.dxf.dimlfac = 2
+    style.dxf.dimdec = 2
+    style.dxf.dimzin = 0  # Retain the printed trailing decimals on the separate pitch diameter.
+    style.dxf.dimdsep = ord(".")
+    doc.layers.add("CENTER")
+    msp = doc.modelspace()
+    msp.add_circle((0, 0), 30, dxfattribs={"layer": "CENTER"})
+    for index in range(8):
+        angle = pi * index / 4
+        msp.add_circle((30 * cos(angle), 30 * sin(angle)), 3.5)
+    hole = msp.add_diameter_dim(center=(30, 0), radius=3.5, angle=45, text="8×<>")
+    hole.render()
+    msp.add_diameter_dim(center=(0, 0), radius=30, angle=-15, text="<>").render()
+    label, = hole.dimension.get_geometry_block().query("MTEXT")
+    if fault == "wrong_count":
+        hole.dimension.dxf.text = "9×<>"
+    elif fault == "wrong_display":
+        label.text = "8×⌀15"
+    elif fault == "invalid_label":
+        label.text = "8×⌀14?"
+    elif fault == "invalid_override":
+        hole.dimension.dxf.text = "8?×<>"
+    elif fault == "wrong_scale":
+        style.dxf.dimlfac = 1
+    elif fault == "hidden":
+        label.dxf.invisible = 1
+    elif fault == "missing_style":
+        hole.dimension.dxf.dimstyle = "MISSING"
+    elif fault == "zero_span":
+        hole.dimension.dxf.defpoint4 = hole.dimension.dxf.defpoint
+    elif fault == "missing_block":
+        hole.dimension.dxf.discard("geometry")
+
+    path = tmp_path / "sample.dxf"
+    doc.saveas(path)
+    report = inspect_reopened_flange_dxf(path, scale_str="1:2")
+    habits = extract_habits_from_sample_dxf(path)["habits"]
+    assert report["hole_count"] == 8 and report["hole_diameter_mm"] == 14 and report["pcd_mm"] == 120
+    if fault is None:
+        assert report["hole_callout_style"] == habits["hole_callout_style"] == "count_x_dia_separate_pcd"
+        assert report["callout_count"] == 8
+        assert report["callout_hole_diameter_mm"] == 14 and report["callout_pcd_mm"] == 120
+        assert all("<>" not in value for value in report["dimension_labels"])
+    else:
+        assert report["hole_callout_style"] == "unknown"
+        assert "hole_callout_style" not in habits
+
+
 def test_feedback_scope_separation_and_sample_sha256_deduplication(tmp_path: Path) -> None:
     """1. '这张法兰的引线改到左边' revises current DXF without writing project memory;
     2. '以后这个项目的法兰，引线统一放右边' confirms project memory, while bare '改成' stays candidate;
@@ -153,6 +214,7 @@ def test_feedback_scope_separation_and_sample_sha256_deduplication(tmp_path: Pat
     _make_flange_dxf_with_separate_pcd(
         sample_orig, outer_dia=150.0, pcd=110.0, hole_count=6, hole_dia=12.0, leader_on_right=True
     )
+    assert inspect_reopened_flange_dxf(sample_orig)["hole_callout_style"] == "count_x_dia_separate_pcd"
     sample_renamed = ws / "FLG-SAMPLE-RENAMED-COPY.dxf"
     shutil.copy2(sample_orig, sample_renamed)
 
