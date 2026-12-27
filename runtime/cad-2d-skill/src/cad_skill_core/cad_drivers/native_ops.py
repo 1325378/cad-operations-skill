@@ -1591,7 +1591,12 @@ def convert_dxf_to_dwg_verified(
     _checked_output_stem(output_stem)
     src = Path(input_dxf).resolve(strict=True)
     source_sha = sha256_file(src)
-    bylayer = ByLayerSelection.from_drawing(_validate_dxf_file(src), include_default=preserve_default_color)
+    from ..dimension_labels import dimension_summary
+
+    doc = _validate_dxf_file(src)
+    bylayer = ByLayerSelection.from_drawing(doc, include_default=preserve_default_color)
+    original_dimensions = dimension_summary(doc)
+    del doc
     out = Path(output_dir).resolve()
     work = Path(work_dir).resolve() if work_dir is not None else out / ".dwg_work"
     work.mkdir(parents=True, exist_ok=True)
@@ -1612,8 +1617,13 @@ def convert_dxf_to_dwg_verified(
             if reopened["status"] != "succeeded":
                 raise ValueError(reopened["message_zh"])
             readback = Path(str(reopened["dxf_path"]))
+            reopened_doc = read_dxf_private(readback)
+            checked_dimensions = dimension_summary(reopened_doc)
+            if checked_dimensions != original_dimensions:
+                raise ValueError("DWG 回读后的原生标注类型、数量或读数方式发生变化")
             if bylayer.header or bylayer.styles:
-                bylayer.verify_readback(read_dxf_private(readback))
+                bylayer.verify_readback(reopened_doc)
+            del reopened_doc
             report = verify_dxf_structural_equivalence(src, readback, compare_edit_geometry=True)
             if report.status != "passed":
                 err_details = [
@@ -1622,6 +1632,9 @@ def convert_dxf_to_dwg_verified(
                     if issue.severity == "error"
                 ]
                 raise ValueError("; ".join(err_details))
+            if candidate.get("driver_id") == "libredwg":
+                from ..writer_copy import check_writer_fields
+                check_writer_fields(readback)
             if sha256_file(src) != source_sha:
                 raise ValueError(f"DXF changed during conversion: {src.name}")
             published = _publish_output_safe(dwg, out / f"{output_stem}.dwg", expected_sha256=dwg_sha)
@@ -1631,4 +1644,6 @@ def convert_dxf_to_dwg_verified(
                 "message_zh": f"导出 DWG 的回读或图纸一致性校验失败：{exc}",
             }
         return {**candidate, "dwg_path": str(published), "roundtrip_verified": True,
+                "native_dimensions": checked_dimensions,
+                **({"writer_fields_remaining": []} if candidate.get("driver_id") == "libredwg" else {}),
                 **({"dimension_precision": reopened["dimension_precision"]} if "dimension_precision" in reopened else {})}

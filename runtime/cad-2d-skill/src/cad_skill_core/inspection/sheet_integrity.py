@@ -156,10 +156,26 @@ def _detached_labels(lines, labels):
         return tuple(round(float(v), 5) for v in point)
 
     ends = defaultdict(list)
+    cell = max(height for _, _, _, height in labels) * 2
+    cells = {(floor(p.x / cell) + i, floor(p.y / cell) + j)
+             for _, _, p, _ in labels for i in (-1, 0, 1) for j in (-1, 0, 1)}
+    candidates = []
     for line in lines:
         a, b = line.dxf.start, line.dxf.end
-        ends[endpoint(a)].append(b)
-        ends[endpoint(b)].append(a)
+        mid = a.lerp(b)
+        key = (floor(mid.x / cell), floor(mid.y / cell))
+        if key in cells and abs(a.z - b.z) <= 1e-5:
+            candidates.append((key, mid, line))
+            ends[endpoint(a)]
+            ends[endpoint(b)]
+    if not candidates:
+        return
+    for line in lines:
+        a, b = line.dxf.start, line.dxf.end
+        for start, end in ((a, b), (b, a)):
+            nearby = ends.get(endpoint(start))
+            if nearby is not None:
+                nearby.append(end)
 
     def inward(a, b):
         dx, dy = b.x - a.x, b.y - a.y
@@ -171,24 +187,28 @@ def _detached_labels(lines, labels):
                 return True
         return False
 
-    cell = max(height for _, _, _, height in labels) * 2
     grid = defaultdict(list)
-    for line in lines:
+    for key, mid, line in candidates:
         a, b = line.dxf.start, line.dxf.end
-        if abs(a.z - b.z) > 1e-5 or not (inward(a, b) and inward(b, a)):
-            continue
-        mid = a.lerp(b)
-        grid[(floor(mid.x / cell), floor(mid.y / cell))].append((mid, line))
+        if inward(a, b) and inward(b, a):
+            grid[key].append((mid, line))
     for text, value, anchor, height in labels:
         cx, cy = floor(anchor.x / cell), floor(anchor.y / cell)
-        candidates = (pair for i in (cx - 1, cx, cx + 1) for j in (cy - 1, cy, cy + 1)
-                      for pair in grid.get((i, j), ()))
-        for mid, line in candidates:
+        nearby_lines = (pair for i in (cx - 1, cx, cx + 1) for j in (cy - 1, cy, cy + 1)
+                        for pair in grid.get((i, j), ()))
+        possible = None
+        for mid, line in nearby_lines:
             if abs(anchor.z - mid.z) > 1e-5 or hypot(anchor.x - mid.x, anchor.y - mid.y) > 2 * height:
                 continue
             length = line.dxf.start.distance(line.dxf.end)
-            yield text, line, abs(length - value) <= max(0.01, length * 0.005)
-            break
+            if abs(length - value) <= max(0.01, length * 0.005):
+                yield text, line, True
+                break
+            if line.dxf.layer.upper() in _DIM_LAYERS:
+                possible = line
+        else:
+            if possible is not None:
+                yield text, possible, False
 
 
 def inspect_sheet_integrity(doc, *, mechanical: bool | None = None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -246,7 +266,9 @@ def inspect_sheet_integrity(doc, *, mechanical: bool | None = None) -> tuple[lis
     for scope, e, dimension_part in placed_graphics(doc):
         kind = e.dxftype()
         if kind == "LINE":
-            if not dimension_part and e.dxf.layer.upper() in _DIM_LAYERS:
+            # Imported or exploded dimension strokes can be on layer 0 or
+            # any customer layer. Never use a native dimension's display block.
+            if not dimension_part:
                 lines[scope].append(e)
             continue
         if kind == "INSERT":

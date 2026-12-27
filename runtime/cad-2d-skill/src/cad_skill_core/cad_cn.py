@@ -19,9 +19,12 @@ import tempfile
 
 import ezdxf
 from ezdxf.lldxf.encoding import decode_dxf_unicode
-from ezdxf.render.dim_base import format_text
+from cad_skill_core.dimension_labels import (
+    cache_generated_distance, definition_distance, dimension_summary, text_mode, use_measured_text,
+)
 from fontTools.ttLib import TTFont
 from cad_skill_core.drawing_time import DrawingTime, current_drawing_time
+from cad_skill_core.drawing_effort import drawing_plan
 from cad_skill_core.drawing_time_io import prepare_checked_dxf, read_times
 from cad_skill_core.dxf_metadata import save_dxf
 from cad_skill_core.dxf_safety import read_dxf_private
@@ -46,7 +49,6 @@ TEXT = {"TEXT", "MTEXT", "ATTRIB", "ATTDEF"}
 FONTS = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
 SUSPECT = re.compile(r"[\ufffd\ud800-\udfff]|\?{2,}|^\?$|(?<=[\u3400-\u9fff])\?\s*(?=[\d\u3400-\u9fff])")
 INLINE = re.compile(r"\\[fF][^;]*;")
-NUMBER = re.compile(r"[+-]?\d+(?:[.,]\d+)?")
 DIMLIKE = re.compile(r"^\s*(?:\d+\s*[xX×-]\s*)?(?:(?:%%[Cc]|[⌀ΦφØRr∅])\s*)?[+-]?\d+(?:[.,]\d+)?(?:\s*(?:mm|°|±.*|[Hh]\d+))?\s*$")
 
 def sha(path):
@@ -127,6 +129,9 @@ def _save_generated(doc, path):
     """
     from ezdxf.entities.dimstyle import EXPORT_MAP_R2007
 
+    for entity in top(doc):
+        if entity.dxftype() == "DIMENSION" and entity.dxf.layer in TARGETS:
+            cache_generated_distance(entity)
     missing = [(code, field) for code, field in ((3, "dimpost"), (4, "dimapost"))
                if field not in EXPORT_MAP_R2007]
     styles = {}
@@ -227,25 +232,7 @@ def locked(e):
     return e.dxf.color != 256 or e.dxf.hasattr("true_color") or e.dxf.hasattr("color_name")
 
 def dynamic(d):
-    """Only unlock decimal linear values that already match the printed style."""
-    o = d.override()
-    raw = d.dxf.get("text", "")
-    if d.dimtype not in (0,1) or not NUMBER.fullmatch(raw) or o.get("dimlunit", 2) != 2:
-        return False
-    if any(o.get(k, 0) for k in ("dimalt", "dimtol", "dimlim", "dimrnd")) or o.get("dimpost", ""):
-        return False
-    factor = o.get("dimlfac", 1.0)
-    if factor <= 0:
-        return False
-    value = d.get_measurement() * factor
-    if not math.isclose(value, float(raw.replace(",", ".")), rel_tol=0, abs_tol=1e-7):
-        return False
-    printed = format_text(value, dimdec=o.get("dimdec",2), dimzin=o.get("dimzin",8),
-                          dimdsep=chr(o.get("dimdsep",44)))
-    if printed != raw:
-        return False
-    d.dxf.text = "<>"
-    return True
+    return use_measured_text(d)
 
 def normalize(doc, changes, pending):
     if any(b.block.is_xref or b.block.is_xref_overlay for b in doc.blocks):
@@ -318,7 +305,7 @@ def normalize(doc, changes, pending):
         if e.dxftype() != "DIMENSION":
             continue
         if dynamic(e):
-            changes.append(f"#{e.dxf.handle} 已核实固定数字，恢复 <>")
+            changes.append(f"#{e.dxf.handle} 已核对尺寸和显示格式，恢复 {e.dxf.text}")
         override = e.override()
         if any(key in override.dimstyle_attribs for key in COLORS):
             for key in COLORS:
@@ -502,7 +489,7 @@ def audit(doc, minimum, required, pending, errors, strict=False, *, template=Fal
         if re.search(r"(?<!\\)\\x[0-9a-fA-F]{2}",raw):
             pending.append(f"#{e.dxf.handle} 非标准十六进制转义，须核原文")
         if e.dxftype()=="DIMENSION":
-            if raw and "<>" not in raw:
+            if text_mode(e) != "measured":
                 pending.append(f"#{e.dxf.handle} 尺寸显示文字被覆盖 {raw!r}")
             if e.get_geometry_block() is None:
                 pending.append(f"#{e.dxf.handle} 无尺寸显示块")
@@ -530,6 +517,14 @@ def audit(doc, minimum, required, pending, errors, strict=False, *, template=Fal
         if SUSPECT.search(lay.dxf.name):
             errors.append("图层名可能损坏 " + lay.dxf.name)
     if strict:
+        for dim in dims:
+            if dim.dxf.layer not in TARGETS:
+                continue
+            distance = definition_distance(dim)
+            if distance is not None and not math.isclose(
+                dim.dxf.get("actual_measurement", math.nan), distance, rel_tol=1e-9, abs_tol=1e-7
+            ):
+                errors.append(f"#{dim.dxf.handle} 原生标注缓存与定义点测量值不一致")
         for layer,aci in LAYERS.values():
             if layer not in doc.layers or doc.layers.get(layer).color != aci:
                 errors.append(f"{layer} 图层或配色不符合默认值")
@@ -543,7 +538,8 @@ def audit(doc, minimum, required, pending, errors, strict=False, *, template=Fal
     fonts = font_check(doc, False, [], pending)
     return {"layers":{l.dxf.name:l.color for l in doc.layers},"styles":fonts,
             "native_editability": native,
-            "dimensions":len(dims), "dynamic":sum(e.dxf.text=="" or "<>" in e.dxf.text for e in dims),
+            "dimensions":len(dims), "dynamic":sum(text_mode(e)=="measured" for e in dims),
+            "native_dimensions":dimension_summary(doc),
             "object_color_overrides":len(bad),"CECOLOR":doc.header.get("$CECOLOR"),
             "DIMASSOC":doc.header.get("$DIMASSOC"),"default_layer":doc.header.get("$CLAYER")}
 
@@ -592,6 +588,8 @@ def run(args):
             normalize(doc, changes, pending)
             candidate = stage/"sheet.dxf"
             _save_generated(doc, candidate)
+            from cad_skill_core.writer_copy import check_writer_fields
+            check_writer_fields(candidate)
             doc = read_dxf_private(candidate)
             if _style_formats(doc) != source_formats:
                 errors.append("转换前后标注样式的 DIMPOST 或 DIMAPOST 变化")
@@ -604,6 +602,7 @@ def run(args):
             raise ValueError("请先按原码页读取模板或旧图，在独立的 R2010 以上 Unicode 副本上制图并复核")
         report["drawing"] = audit(doc, args.minimum,args.require,pending,errors,args.generated,
                                   template=bool(args.frame))
+        report["drawing_time_plan"] = drawing_plan(doc, native=report["drawing"]["native_editability"])
         if baseline is not None:
             report["dimension_baseline"]["checked_dimensions"] = compare_dimensions(doc, baseline, errors)
         elif args.minimum is None:
@@ -638,6 +637,8 @@ def run(args):
                     errors.append("DWG 当前层变化")
                 if text_map(doc)!=text_map(reopened):
                     errors.append("DWG 回读文字、样式或所在层不一致")
+                if report["readback"]["native_dimensions"]!=report["drawing"]["native_dimensions"]:
+                    errors.append("DWG 回读后的原生标注类型、数量或读数方式发生变化")
                 if report["readback"]["dynamic"]!=report["drawing"]["dynamic"]:
                     errors.append("DWG 动态尺寸数量变化")
                 if sha(dwg) != verified_sha:
@@ -659,6 +660,8 @@ def run(args):
             report["readback_dwg_sha256"] = verified_sha
             if published.name != "sheet.dwg" or report["dwg_sha256"] != verified_sha:
                 errors.append("交付 DWG 目标已被占用或与回读 DWG 的哈希不一致")
+        if (args.dwg or args.generated) and not errors:
+            report["writer_fields_remaining"] = []
     report["errors"] = list(dict.fromkeys(errors))
     report["pending"] = list(dict.fromkeys(pending))
     report["status"] = "blocked" if errors else "review" if pending else "checked"

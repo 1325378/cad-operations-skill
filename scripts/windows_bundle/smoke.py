@@ -8,11 +8,13 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory, gettempdir
 
-# These two original builds implement --sandbox. Never execute an unrecognized
+# These original builds implement --sandbox. Never execute an unrecognized
 # previous installer in an automated migration test.
 PREVIOUS={
     "15ea248a5a0920714762311bd1fd38d68353d4c9c20011660c85bf9152b97c45":"2.16.1",
     "3cc9dd26797e9f556d7d33b7bb4cff8f53346d49f899dcd3eeddb3a90b162381":"2.16.1 SW1",
+    "5edb67871cba08da0c058c184b9dc4bb03c86e35c51688628ffc984576a77ec6":"2.17.0",
+    "d729d080446a256da61122c588a6749af0cb26acb1447ceab77a377217b6dd41":"2.17.1",
 }
 
 def require(ok, message):
@@ -96,6 +98,8 @@ def check_installer(exe,home,previous=None):
         require((record.parent/"restored.txt").is_file(),"Missing restore receipt")
     if previous is not None:
         run(previous,"--sandbox",home)
+        prior=run(app/"cad-skill.exe","--version")
+        require(prior=="cad-skill "+label.split()[0],"Unexpected prior release")
         preserved=roots[0]/"cad-operations/references/solidworks-mcp.md"
         preserved.write_bytes(preserved.read_bytes()+b"\nCustom workshop instructions\n")
         original=sha(preserved)
@@ -103,7 +107,9 @@ def check_installer(exe,home,previous=None):
         original_files=current_files(app,roots)
         records=history()
         staged=install()
-        require(staged[0]["version"]==staged[1]["version"] and staged[0]["version"]!="2.16.1",
+        require(staged[0]["version"]==staged[1]["version"] and
+                tuple(map(int,staged[0]["version"].split("."))) > tuple(map(int,label.split()[0].split(".")))
+                and run(app/"cad-skill.exe","--version")=="cad-skill "+staged[0]["version"],
                 "Release was not upgraded")
         require(sha(preserved)==original,"Customized workflow changed")
         require(not staged[1]["local_overrides"],"Unmodified older defaults not replaced")
@@ -119,7 +125,7 @@ def check_installer(exe,home,previous=None):
         require(frozen==current_files(app,roots),"Old installer altered an active release")
         restore(next(iter(latest)))
         require(original_files==current_files(app,roots),"Rollback did not restore the prior installation")
-        require(run(app/"cad-skill.exe","--version")=="cad-skill 2.16.1","Prior CLI stopped working")
+        require(run(app/"cad-skill.exe","--version")==prior,"Prior CLI stopped working")
         print("PASS",label,"upgrade, preserved custom guide, blocked downgrade, independent rollback")
         return
     manifests=install()
@@ -149,6 +155,29 @@ def check_installer(exe,home,previous=None):
     for f in tree["artifacts"]:
         require(f["sha256"]==sha(home/"SW 建模"/f["name"]),"Invalid SolidWorks project artifact")
     require(run(cad,"--version")=="cad-skill "+version,"CLI version mismatch")
+    for skill in roots[0].glob("cad-*/SKILL.md"):
+        guide=skill.read_text("utf-8-sig")
+        require("默认交付检查" in guide and "自动规划工时" in guide and "正式出图前询问时间" not in guide,
+                "Missing default checks or time planning in "+skill.parent.name)
+    planned=json.loads(run(cad,"plan-time","--sheet","A3","--views","3","--geometry","80",
+                           "--dimensions","12","--details","2","--json"))["drawing_time_plan"]
+    require(planned["kind"]=="estimate" and planned["estimated_minutes"]>0,"Invalid effort plan")
+    source=home/"交付 检查.dxf"
+    run(app/"python-cad.exe","-c",
+        "import sys,ezdxf; d=ezdxf.new(); d.modelspace().add_line((1,2),(3,4)); d.saveas(sys.argv[1])",
+        source)
+    original=sha(source)
+    before=json.loads(run(cad,"clean-copy",source,"--check-only","--json"))
+    require(before["drawing_time_plan"]==json.loads(run(cad,"plan-time",source,"--json"))["drawing_time_plan"],
+            "Automatic and explicit plans disagree")
+    dest=home/"新交付"
+    copied=json.loads(run(cad,"clean-copy",source,"--out",dest,"--json"))
+    require("WRITTEN_BY_EZDXF" in before["writer_fields_detected"] and
+            copied["native_dimensions"]["count"]==0 and copied["native_dimensions"]==before["native_dimensions"] and
+            copied["removed"]==before["writer_fields_detected"] and not copied["writer_fields_remaining"]
+            and original==sha(source)==copied["source_sha256"]
+            and sha(dest/source.name)==copied["output_sha256"] and list(dest.iterdir())==[dest/source.name],
+            "Delivery copy was not verified")
     doctor=json.loads(run(cad,"doctor","--json"))
     require(doctor["native_discovery"]["status"]=="not_requested" and not doctor["native_export_tested"],doctor)
     require(not doctor["resources"]["missing"] and all(d["status"]=="available" for d in doctor["dependencies"].values()),doctor)
@@ -194,7 +223,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("installer",type=Path)
     parser.add_argument("--previous",type=Path,action="append",default=[],
-                        help="Also test upgrade, downgrade protection and rollback with a known 2.16.1 EXE")
+                        help="Also test upgrade, downgrade protection and rollback with a known previous EXE")
     args=parser.parse_args()
     exe=args.installer.resolve(strict=True)
     previous=[file.resolve(strict=True) for file in args.previous]

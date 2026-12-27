@@ -1,5 +1,22 @@
 # CAD Operations Skill 更新记录
 
+## v2.17.2 · 自动规划工时、默认交付检查与原生尺寸
+
+[一键下载 Windows x64 整合包](https://github.com/XiaoGuai23/cad-operations-skill/releases/download/v2.17.2/CAD-Skill-2.17.2-Win64.exe) · [SHA256SUMS.txt](https://github.com/XiaoGuai23/cad-operations-skill/releases/download/v2.17.2/SHA256SUMS.txt) · [安装与升级说明](README_ZH.md#快速开始)
+
+- 新绘和改图不再强制询问创建时间与累计绘制时长。`drawing_time_plan` 报告按图幅、视图、几何图元、标注与细节工作量估算工时区间。可用 `cad-skill plan-time` 提前估算或只读评估已有图纸。估算值仅供排期，保留实际计时和历史记录。
+- 继续支持 `--auto-time`。仅在用户明确提供时间或时长时使用 `--created-at` 或 `--drawing-duration`。
+- 默认对新绘、转绘和改图的 DXF / DWG 执行交付检查。已有文件只读核对，必要时另存交付副本。保留工程数据、真实时间、后台任务和原始记录。
+- 原生标注区分自动读数、覆盖文字和隐藏读数。新绘机械尺寸在标注定义点、比例、显示格式和可见值一致时恢复自动读数，保留孔数和直径、半径符号。已有图纸的清理副本保留原标注文字。
+- 新绘机械图的原生线性、对齐、半径和直径尺寸按定义点填写距离缓存。中文出图时回读核对，避免仅读取缓存的工具把有效尺寸显示为零。
+- 在各图层中核对两端带箭头的独立线段与读数，排除原生标注自身的显示图元。之前的开源交付报告若缺少写入字段检查，需复核后再交付。
+
+## v2.17.1 · 交付副本（本地构建）
+
+- 新增 `clean-copy` 命令，可只检查软件写入字段，或在新目录生成一份经过回读的同名图纸。已有图纸无需重新指定时间，没有可清理项时按原始字节复制。
+- 统一中文出图、Studio 与正式交付的 DWG 写入规则。保留图框、可编辑尺寸、功能性数据和项目属性。该操作只限交付文件，保留原件及任务记录。
+- Windows 整合包升级测试增加从 2.17.0 更新和回退的场景。
+
 ## v2.17.0 · 中文转绘、工作树与 Windows 一键整合包
 
 Windows 用户可[下载一键整合包](https://github.com/XiaoGuai23/cad-operations-skill/releases/download/v2.17.0/CAD-Skill-2.17.0-Win64.exe)，双击安装或更新。该文件未签名，可对照 [SHA256SUMS.txt](https://github.com/XiaoGuai23/cad-operations-skill/releases/download/v2.17.0/SHA256SUMS.txt) 校验 EXE 和两个 Python 安装包。已有 Python 环境请按 [README](README_ZH.md) 选择同名包升级，避免在同一环境混装。

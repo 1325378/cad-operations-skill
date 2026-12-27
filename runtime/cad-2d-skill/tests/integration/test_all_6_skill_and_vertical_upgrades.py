@@ -176,6 +176,7 @@ def test_upgrade_3_four_industry_vertical_depths(tmp_path: Path) -> None:
 
     # 3. Environmental WWTP: yard piping clash detection + valve vault + storm overflow routing
     yard = generate_wwtp_yard_piping_bundle(None, tmp_path / "wwtp_yard")
+    assert yard["drawing_time_plan"]["sheet_sizes"] == {"A3": 1}
     assert yard["status"] == "passed" and yard["clash_audit"]["manhole_count"] >= 5
     bad_clash = audit_yard_piping_clashes(
         [

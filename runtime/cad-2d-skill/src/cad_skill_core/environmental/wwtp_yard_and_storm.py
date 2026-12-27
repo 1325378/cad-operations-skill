@@ -24,6 +24,7 @@ from typing import Any
 
 import ezdxf
 
+from cad_skill_core.drawing_effort import drawing_plan
 from cad_skill_core.dxf_metadata import save_dxf
 from .wwtp_drawings import _resolve_wwtp_datum_and_defaults
 
@@ -3329,6 +3330,7 @@ def generate_wwtp_yard_piping_bundle(
         "schedule_manhole_count": n_mh,
         "schedule_columns": ncols,
         "dxf_path": str(dxf_path),
+        "drawing_time_plan": drawing_plan(reopened),
         "clash_audit_path": str(audit_path),
         "clash_audit": clash_audit,
         "audit_error_count": len(auditor.errors),
@@ -3478,6 +3480,7 @@ def generate_valve_vault_detail_dxf(
     return {
         "status": "passed" if len(auditor.errors) == 0 else "failed",
         "dxf_path": str(out_path),
+        "drawing_time_plan": drawing_plan(reopened),
         "dn_mm": dn_val,
         "scale": scale_label,
         "scale_ratio": round(scale, 6),

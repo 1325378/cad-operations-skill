@@ -1454,6 +1454,8 @@ def _opened_joint_tears_closed_contour(
 
 
 def _render_markdown_summary(report: dict[str, Any]) -> str:
+    from ..drawing_effort import plan_summary
+
     status_icon = {
         "passed": "PASS",
         "failed": "FAIL",
@@ -1469,6 +1471,8 @@ def _render_markdown_summary(report: dict[str, Any]) -> str:
         "| 检查项 | 档位必选 | 状态 | 结论说明 | 缺少的证据 (`missing_evidence`) |",
         "| :--- | :---: | :---: | :--- | :--- |",
     ]
+    if report.get("drawing_time_plan"):
+        lines.insert(3, "- " + plan_summary(report["drawing_time_plan"]))
     for chk in report["checks"]:
         req_str = "是" if chk["required_for_tier"] else ("否" if chk["applicable"] else "不适用")
         miss_str = ", ".join(f"`{m}`" for m in chk["missing_evidence"]) if chk["missing_evidence"] else "—"
@@ -2047,6 +2051,8 @@ def run_unified_acceptance(
     native = inspect_native_editability(
         doc, require_geometry=not annotation_review, allow_dimension_sample=tier == "light",
     )
+    from ..drawing_effort import drawing_plan
+    effort = drawing_plan(doc, native=native)
     if (annotation_review and quality.reject_damaged_text and not native["native_geometry_count"]
             and not native["native_entity_counts"].get("DIMENSION")):
         # A text-only quality sample may contain a literal placeholder ("编号???").
@@ -3338,6 +3344,7 @@ def run_unified_acceptance(
 
     report: dict[str, Any] = {
         "schema": UNIFIED_ACCEPTANCE_SCHEMA,
+        "drawing_time_plan": effort,
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "tier": tier,
         "status": overall_status,

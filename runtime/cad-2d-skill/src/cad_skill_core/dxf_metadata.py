@@ -37,24 +37,32 @@ def _strip_writer_tags(doc: Drawing) -> None:
     # ezdxf 1.4 creates the APPID and metadata again during every save.
     if doc.header.get("$LASTSAVEDBY", "") == "ezdxf":
         doc.header["$LASTSAVEDBY"] = ""
-    if doc.dxfversion == "AC1009":
-        block = doc.modelspace().block_record.block
-        if block.has_xdata("EZDXF"):
-            tags = block.get_xdata("EZDXF")
-            if len(tags) % 2 == 0 and all(t.code == 1000 for t in tags):
-                keep = [
-                    tag
-                    for i in range(0, len(tags), 2)
-                    if tags[i].value not in _KEYS
-                    for tag in tags[i:i + 2]
-                ]
-                if keep:
-                    block.set_xdata("EZDXF", keep)
-                else:
-                    block.discard_xdata("EZDXF")
-    else:
+    # A model-space block can retain its R12 extension after an upgrade.
+    block = doc.modelspace().block_record.block
+    if block.has_xdata("EZDXF"):
+        tags = block.get_xdata("EZDXF")
+        if len(tags) % 2 == 0 and all(t.code == 1000 for t in tags):
+            keep = [
+                tag
+                for i in range(0, len(tags), 2)
+                if tags[i].value not in _KEYS
+                for tag in tags[i:i + 2]
+            ]
+            if keep:
+                block.set_xdata("EZDXF", keep)
+            else:
+                block.discard_xdata("EZDXF")
+    if doc.dxfversion != "AC1009":
         meta = doc.rootdict.get("EZDXF_META")
         if meta is not None:
+            # Removing from a hard-owner dictionary destroys the object immediately.
+            # Check ownership and aliases before removing either value.
+            for key in _KEYS:
+                if key in meta:
+                    obj = meta[key]
+                    if (obj.dxftype() != "DICTIONARYVAR" or obj.dxf.owner != meta.dxf.handle
+                            or sum(value is obj for _, value in meta.items()) != 1):
+                        raise ValueError(f"{key} 的所有者或共享引用不明确")
             for key in _KEYS:
                 if key in meta:
                     obj = meta[key]
@@ -128,6 +136,10 @@ def save_dxf(doc: Drawing, path: str | Path | TextIO) -> None:
     try:
         if isinstance(path, (str, os.PathLike)):
             doc.saveas(path)
+            # The serializer can register application data after the in-memory
+            # update. Verify the bytes before callers publish or hash the DXF.
+            from .writer_copy import check_writer_fields
+            check_writer_fields(Path(path))
         else:
             doc.write(path)
     finally:

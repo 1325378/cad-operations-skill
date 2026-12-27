@@ -532,6 +532,8 @@ def apply_revision(source: Path, plan: dict | Path, output_dir: Path, *, dry_run
                   'checks_passed': True, 'preservation': {'unexpected_handles': [], 'changed_handles': sorted(allowed)},
                   'entity_counts': dict(Counter(e.dxftype() for e in doc.modelspace())),
                   'native_interaction_tested': False}
+        from ..drawing_effort import drawing_plan
+        report["drawing_time_plan"] = drawing_plan(doc, changes=len(entries))
         if ledger is not None:
             report.update(ledger_sha256=ledger_hash, comment_checks=comment_checks)
             if not dry_run:

@@ -3738,6 +3738,10 @@ def verify_delivery_evidence_freshness(
             # bindings but require a new probe before accepting those claims.
             reopened = checks["dwg_reopen_audit"]
             dwg = bound.get("delivered_dwg")
+            if "writer_fields_remaining" not in reopened:
+                missing_proof.append("writer_fields_remaining")
+            elif reopened["writer_fields_remaining"] != []:
+                mismatches.append("dwg_reopen_audit:writer_fields_remaining")
             if "readback_dwg_sha256" in reopened and (
                 not isinstance(dwg, dict) or reopened["readback_dwg_sha256"] != dwg.get("sha256")
             ):

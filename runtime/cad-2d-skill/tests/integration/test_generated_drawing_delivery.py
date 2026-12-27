@@ -25,6 +25,13 @@ def test_mechanical_grid_fields_have_specific_roles_and_foreign_content_still_fa
     result = run_task(tmp_path, PipelineOptions(run_autocad=False))
     assert result.status in {"partial", "complete"}
     drawing = next(path for path in result.outputs if path.suffix.lower() == ".dxf")
+    from cad_skill_core.delivery_copy import delivery_copy
+    info = delivery_copy(drawing)
+    assert info["writer_fields_detected"] == []
+    dimensions = info["native_dimensions"]
+    assert dimensions["types"] == {"linear": 4, "diameter": 2}
+    assert dimensions["measured"] == 6 and dimensions["overridden"] == 0
+    assert dimensions["geometry_association"] == "not_verified"
     report = run_visual_containment_gate(drawing)
     assert report["passed"], report["violations"]
     doc = ezdxf.readfile(drawing)

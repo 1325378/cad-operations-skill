@@ -17,6 +17,7 @@ from typing import Any, Literal
 
 import ezdxf
 
+from cad_skill_core.drawing_effort import combined_plan, drawing_plan
 from cad_skill_core.dxf_metadata import save_dxf
 from cad_skill_core.inspection.rubric_scorer import score_dxf_drawing
 from cad_skill_core.revision.common import sha256_file
@@ -5014,6 +5015,7 @@ def generate_civil_bridge_bundle(
         "status": status,
         "drawing_type": drawing_type,
         "sheet_scale_label": mem_scale_lbl,
+        "drawing_time_plan": drawing_plan(mem_doc, sheet="A3"),
         "geometry_verification": geom_verify,
         "rubric_score": rubric,
         "artifacts": artifacts,
@@ -5342,8 +5344,10 @@ def generate_full_bridge_drawing_set(
             dxf_hash = sha256_file(dxf_file)
             sem_digest = compute_dxf_semantic_digest(dxf_file)
             actual_scale_lbl = str(bundle.get("sheet_scale_label") or "")
+            sheet_plan = bundle["drawing_time_plan"]
         else:
             dxf_file, sheet_doc = _generate_civil_bridge_dxf_with_doc(dtype, merged_spec, sheet_dir, stem=stem)  # type: ignore[arg-type]
+            sheet_plan = drawing_plan(sheet_doc, sheet="A3")
             with _scoped_ezdxf_doc_cache({dxf_file.resolve(): sheet_doc}):
                 ver = verify_civil_dxf(dxf_file, calc_report=calc, expected_spec=merged_spec, doc=sheet_doc)
                 score = score_dxf_drawing(dxf_file).total_score
@@ -5366,6 +5370,7 @@ def generate_full_bridge_drawing_set(
             "scale_label": entry["scale_label"],
             "sheet_size": "A3",
             "dxf_path": str(dxf_file),
+            "drawing_time_plan": sheet_plan,
             "dxf_sha256": dxf_hash,
             "dxf_content_sha256": sem_digest["content_sha256"],
             "dxf_section_digests": sem_digest["sections"],
@@ -5503,6 +5508,7 @@ def generate_full_bridge_drawing_set(
         "tendon_clearance_audit": calc.get("tendon_clearance_audit"),
         "coverage_audit": coverage,
         "sheets": generated_sheets,
+        "drawing_time_plan": combined_plan({s["drawing_no"]: s["drawing_time_plan"] for s in generated_sheets}),
         "print_album_pdf_path": print_album_pdf_path,
         "merged_pdf_album_path": print_album_pdf_path,
         "drbridge_modeling_guide_path": drbridge_guide.get("guide_markdown_path"),

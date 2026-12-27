@@ -1,21 +1,25 @@
 ---
 name: cad-operations
-description: Draft, revise and verify CAD drawings across disciplines. 用于 SOLIDWORKS 零件建模、工作树与可编辑特征、SLDPRT、机械零件与装配图、三维实体放样、抽壳与夹具装配联动变更、桥梁道路、天正暖通、变电站主接线、污水厂给排水，以及 DXF/DWG 局部改图、红线 PDF 销项、项目制图偏好和交付验收。
+description: Draft, revise and verify CAD drawings across disciplines. 用于 SOLIDWORKS 零件建模、工作树与可编辑特征、SLDPRT、机械零件与装配图、三维实体放样、抽壳与夹具装配联动变更、桥梁道路、天正暖通、变电站主接线、污水厂给排水，以及 DXF/DWG 局部改图、交付副本与软件写入标记清理、红线 PDF 销项、项目制图偏好和交付验收。
 ---
 
 # CAD Operations (Drafting, 3D Modeling & Revision Router)
 
 **Windows 整合包。** 已安装时，在 PowerShell 设 `$cad = Join-Path $env:LOCALAPPDATA 'CAD-Skill'`，用 `& "$cad\cad-skill.exe" --bundle-info` 核对版本、功能和指引。下文 `cad-skill`、`cad-cn` 和 Python 分别用该目录的 `cad-skill.exe`、`cad-cn.exe` 和 `python-cad.exe`，避免混用旧命令。单独安装 Python 包时使用该包所在的环境。普通优化用 `doctor --skip-native`，仅在用户要求排查桌面程序或原生验收时进行相应的身份检查。不要替换 CAD 文件或改动授权。
 
+**默认交付检查。** 每次新绘、转绘、改图和导出 DXF 或 DWG 都自动按[交付规则](references/local-drawing.md)核对并处理可选写入字段，不等用户提出，不另询问。对没有本次检查结果的成图运行 `cad-skill clean-copy 图纸.dwg --check-only --json`，有待处理字段时在新目录生成副本，再核对实际交付文件。只读查看、源图、模板和验收基准保持原状。保留图纸时间、签名、后台任务及审计记录。
+
+**尺寸标注。** 根据几何创建原生 `DIMENSION`，优先使用测量值并保留孔数、符号、精度和公差。交付前分开核对原生对象、自动读数和固定文字。发现散线尺寸按原图和几何重建，证据不足时标为待核对。未实测几何关联时不承诺拖动轮廓会带动尺寸。
+
 **当次图框与转绘。** 按[图框与中文出图规则](references/local-drawing.md)逐张匹配本次上传的图框，在其副本上绘制，保留图签、属性、布局和打印设置。无指定模板的新绘和转绘机械图采用八个中文常用层、原配色和随层颜色。局部修订保留范围外内容。
 
 把原图可见的轮廓、孔、各视图及每条尺寸列为核对清单。尺寸应为可编辑标注，重建后核对文字和数值。转绘时检查布局和嵌套块，区分实际图元与参考底图。逐页对照最终 PDF 和源图，并复核同一份交付 DWG。仅有图框、底图或通过结构检查都不足以证明转绘完整，缺少依据的项标为待核实。
 
-**正式出图前询问时间。** 每次新发起的 DWG / DXF 出图或正式修订，先在聊天里合并询问本次图纸的创建时间与累计绘制时长，等用户回答后再出图。两项可分别指定或选自动，未说明时区按本机时间。只问本次尚未说明的项，不沿用上次的值。多图可一次分图询问。同一任务的试绘、检查、重试和预览不重复问。
+**自动规划工时。** 每次新绘、转绘、套框或修订时直接开始，默认不询问创建时间或累计绘制时长。按本次图幅、视图、主体几何、尺寸和复杂细节估算工时，局改按修改项评估。多图逐张估算后汇总，重试不重复累计。缺少图幅等信息时注明估算依据，不因工时信息不全而暂停绘图。
 
-把此次回答用于当前出图任务。CLI 用 `--created-at "YYYY-MM-DD HH:MM:SS"`（可带 `+08:00`）和 `--drawing-duration "H:MM:SS"`，自动的单项可省略，全自动用 `--auto-time`。Python 用 `from cad_skill_core.drawing_time import drawing_time` 和 `with drawing_time(created_at=..., drawing_duration=...):` 包住该次出图，自动项传 `None`。自定义时用 `cad-skill drawing-time 成品.dwg` 加相同时间参数核对实际文件。
+使用本次报告中的 `drawing_time_plan`。需要提前规划时用 `cad-skill plan-time --sheet A3 --views 3 --geometry 80 --dimensions 12 --details 2 --json`，按已知条件替换示例值。报告未提供工时计划时，自动对各张最终图运行 `cad-skill plan-time 图纸.dxf --json`，同一图纸的 DXF 和 DWG 只计一次。估算仅供排期，不写入图纸的实际编辑时长。默认保留文件真实时间，仅在用户明确指定时对本次工作副本使用 `--created-at` 或 `--drawing-duration`。
 
-若后端不接受时间参数，用 `cad-skill drawing-time 输入.dxf --out 新副本.dxf` 加本次时间参数，转换新副本。若保存 DWG 增加了秒数，用上轮转换使用的 DXF 和相应 DWG 执行 `cad-skill drawing-time 上轮.dxf --out 校正.dxf --compensate-from 上轮.dwg --drawing-duration "H:MM:SS"`，再转换并直接核验 DWG。只对同一图纸的工作副本操作，不覆盖原件。核对不一致或无法核验时说明实际结果。自定义时长是用户指定值。
+命令行直接执行即可，`--auto-time` 继续兼容。指定的时间应使用 `cad-skill drawing-time 成品.dwg` 加相同参数回读，作为用户提供的属性单独说明。创建时间未指定时区时按本机时区解释。不沿用其他任务的设置，不为试绘、核对或交付副本另问时间。
 
 Start from the user's source and requested deliverable. Read only the [discipline guide](#2-route-by-discipline--task-9-companion-skills) that applies.
 

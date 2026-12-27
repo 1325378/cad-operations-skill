@@ -104,8 +104,11 @@ def test_revision_reuse_is_bound_to_ledger_and_evidence(tmp_path):
     source, ledger, a, b = fixture(tmp_path)
     revision = plan(source, b, 15)
     out = tmp_path / 'out'
-    apply_revision(source, revision, out, ledger=ledger)
-    assert apply_revision(source, revision, out, ledger=ledger)['reused']
+    first = apply_revision(source, revision, out, ledger=ledger)
+    assert first["drawing_time_plan"]["scope"] == "revision"
+    assert first["drawing_time_plan"]["inputs"]["revision_operations"] == len(first["operations"])
+    second = apply_revision(source, revision, out, ledger=ledger)
+    assert second["reused"] and second["drawing_time_plan"] == first["drawing_time_plan"]
     changed = copy.deepcopy(ledger)
     changed['comments'][0]['text'] = 'new comment'
     with pytest.raises(ValueError, match='ledger'):

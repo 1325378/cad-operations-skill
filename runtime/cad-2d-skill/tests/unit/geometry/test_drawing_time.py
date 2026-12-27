@@ -143,18 +143,31 @@ def _invoke(monkeypatch, command, answers):
     return cli.main(), err.getvalue()
 
 
-def test_interactive_retries_and_reprompts(monkeypatch):
+@pytest.mark.parametrize("command", [
+    ["generate", "one"], ["run", "two"], ["revise", "src.dxf", "plan.json", "--out", "revised"],
+    ["drawing-time", "src.dxf", "--out", "copy.dxf"],
+])
+def test_interactive_exports_never_read_stdin(monkeypatch, command):
     calls = []
     monkeypatch.setattr(cli, "_dispatch", lambda args: calls.append(current_drawing_time()) or 0)
-    rc, text = _invoke(monkeypatch, ["generate", "one"], f"bad\n{DATE}\n-2s\n7分42秒\n")
-    assert rc == 0 and "创建时间无效" in text and "绘制时长无效" in text
-    assert calls == [DrawingTime(EXPECTED, 462)]
-    rc, text = _invoke(monkeypatch, ["generate", "two"], "\n\n")
-    assert rc == 0 and text.count("本次图纸时间") == 1
-    assert calls[-1] == DrawingTime()
-    for value in ("q\n", "", "\n取消\n"):
-        assert _invoke(monkeypatch, ["run", "stop"], value)[0] == 2
-    assert len(calls) == 2
+    monkeypatch.setattr(Tty, "readline", lambda *args: pytest.fail("asked for time on a TTY"))
+    if command[0] == "drawing-time":
+        from cad_skill_core import drawing_time_io
+        def prepare(*args, **kwargs):
+            calls.append(current_drawing_time())
+            return args[2], {"mismatch": []}
+        monkeypatch.setattr(drawing_time_io, "prepare_checked_dxf", prepare)
+    assert _invoke(monkeypatch, command, "q\n") == (0, "")
+    assert calls == [DrawingTime()]
+
+
+def test_explicit_time_affects_only_one_interactive_export(monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli, "_dispatch", lambda args: calls.append(current_drawing_time()) or 0)
+    assert _invoke(monkeypatch, ["generate", "one", "--created-at", DATE,
+                             "--drawing-duration", "7分42秒"], "") == (0, "")
+    assert _invoke(monkeypatch, ["generate", "two"], "") == (0, "")
+    assert calls == [DrawingTime(EXPECTED, 462), DrawingTime()]
 
 
 @pytest.mark.parametrize("args", [

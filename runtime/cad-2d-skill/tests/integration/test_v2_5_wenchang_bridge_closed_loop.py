@@ -288,6 +288,9 @@ def test_delivery_audit_on_ql09_ql13_ql17_ql18_and_visible_table_entity_tamper_d
     cov = suite["coverage_audit"]
     assert cov["status"] == "passed"
     assert cov["total_a3_sheets"] == 18
+    effort = suite["drawing_time_plan"]
+    assert effort["sheet_sizes"] == {"A3": 18}
+    assert effort["estimated_minutes"] == sum(s["drawing_time_plan"]["estimated_minutes"] for s in suite["sheets"])
     assert cov["missing_categories"] == []
     assert cov["failed_sheets"] == []
     assert cov["untraced_bar_or_tendon_ids"] == []

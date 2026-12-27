@@ -142,7 +142,10 @@ def test_feature_bound_horizontal_vertical_aligned_diameter_and_radius_dimension
     dims = list(reopened.modelspace().query("DIMENSION"))
     assert len(dims) == 5
     override_texts = {d.dxf.text for d in dims}
-    assert {"120±0.1", "80 (+0.05/-0.02)", "⌀40", "R8"} <= override_texts
+    assert {"120±0.1", "80 (+0.05/-0.02)"} <= override_texts
+    assert {d.dimtype for d in dims if d.dxf.text == "<>"} >= {3, 4}
+    labels = {text.plain_text() for dim in dims for text in dim.get_geometry_block().query("TEXT MTEXT")}
+    assert {"120±0.1", "80 (+0.05/-0.02)", "⌀40", "R8"} <= labels
 
 
 @pytest.mark.parametrize(

@@ -30,11 +30,14 @@ def run_sta_worker(tmp_path):
             env=_minimal_powershell_env(tmp_path, ps_exe=exe),
         ) as proc:
             phase = "PowerShell startup, Add-Type and OLE registration"
-            deadline = time.monotonic() + 30
+            # Cold, shared Windows runners may take over 30 s to compile the
+            # PowerShell fixture. Keep the separate dispatch timeout unchanged.
+            startup_timeout = 90
+            deadline = time.monotonic() + startup_timeout
             try:
                 while proc.poll() is None and not ready.is_file():
                     if time.monotonic() >= deadline:
-                        raise subprocess.TimeoutExpired(args, 30)
+                        raise subprocess.TimeoutExpired(args, startup_timeout)
                     time.sleep(0.05)
                 phase = "dispatch and OLE restoration"
                 proc.wait(timeout=20)

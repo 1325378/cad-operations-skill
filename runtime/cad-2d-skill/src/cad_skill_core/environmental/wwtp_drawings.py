@@ -19,6 +19,7 @@ from typing import Any
 
 import ezdxf
 
+from cad_skill_core.drawing_effort import drawing_plan
 from cad_skill_core.dxf_metadata import save_dxf
 from cad_skill_core.revision.common import atomic_write_text, sha256_file
 from cad_skill_core.revision.preview import preview_file
@@ -970,6 +971,7 @@ def generate_wwtp_hydraulic_bundle(
         if p.is_file()
     ]
     out_bundle: dict[str, Any] = {
+        "drawing_time_plan": drawing_plan(doc, sheet="A3"),
         "status": result_status,
         "steady_state_status": hyd_audit["steady_state_status"],
         "analysis_coverage_status": hyd_audit["analysis_coverage_status"],

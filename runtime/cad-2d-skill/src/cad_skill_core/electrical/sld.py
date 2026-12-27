@@ -31,6 +31,7 @@ try:
 except ImportError:
     _sld_graph = None
 
+from cad_skill_core.drawing_effort import drawing_plan
 from cad_skill_core.dxf_safety import (
     BINARY_DXF_SENTINEL,
     DEFAULT_MAX_ABS_COORD,
@@ -7602,6 +7603,7 @@ def generate_electrical_sld_bundle(
     audit_json_path = out_root / "audit.json"
     audit_payload = {
         "domain": "electrical_sld",
+        "drawing_time_plan": drawing_plan(reopened),
         "symbol_font": symbol_font,
         "status": status,
         "ezdxf_audit_errors": len(ez_audit.errors),
@@ -7644,6 +7646,7 @@ def generate_electrical_sld_bundle(
         "symbol_font": symbol_font,
         "artifacts": artifacts,
         "dxf_path": str(dxf_path.resolve()),
+        "drawing_time_plan": audit_payload["drawing_time_plan"],
         "preview_png_path": png_path,
         "layout_plan": diagram.layout_plan.to_dict() if diagram.layout_plan is not None else None,
         "fault_sizing": diagram.fault_sizing,

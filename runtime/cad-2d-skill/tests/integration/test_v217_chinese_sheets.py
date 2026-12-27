@@ -65,8 +65,10 @@ def test_generation_fixes_layers_and_linetypes_but_leaves_source_and_project_lay
     original = src.read_bytes()
     result = _check(src, tmp_path / "check")
     assert not result["errors"]
+    assert result["drawing_time_plan"]["inputs"]["dimensions"] == 1
     assert src.read_bytes() == original
     clean = ezdxf.readfile(tmp_path / "check/sheet.dxf")
+    assert clean.modelspace().query("DIMENSION").first.dxf.get("actual_measurement") == pytest.approx(120)
     assert all(clean.layers.get(name).color == color for name, color in LAYERS.values())
     assert all(role not in clean.layers for role in LAYERS)
     for name, ltype in (("中心线", "CENTER"), ("虚线", "HIDDEN")):
@@ -238,14 +240,15 @@ def test_stale_dimension_is_blocked_before_export(tmp_path, fixed):
     assert any("120" in msg for msg in result["errors"])
 
 
-def test_cross_layer_fragments_are_not_validated_by_a_native_dimension_elsewhere(tmp_path):
+@pytest.mark.parametrize("line_layer", ["DIM", "0", "project"])
+def test_cross_layer_fragments_are_not_validated_by_a_native_dimension_elsewhere(tmp_path, line_layer):
     doc = _sheet()
     msp = doc.modelspace()
     msp.add_text("70", height=3.5, dxfattribs={"layer": "TEXT"}).set_placement((159, 70))
-    msp.add_line((158, 36), (158, 106), dxfattribs={"layer": "DIM"})
+    msp.add_line((158, 36), (158, 106), dxfattribs={"layer": line_layer})
     assert inspect_sheet_integrity(doc) == ([], [])  # A nearby label alone is insufficient.
     for start, end in [((158, 36), (156, 39)), ((158, 106), (156, 103))]:
-        msp.add_line(start, end, dxfattribs={"layer": "DIM"})
+        msp.add_line(start, end, dxfattribs={"layer": line_layer})
     src = tmp_path / "mixed.dxf"
     doc.saveas(src)
     assert inspect_sheet_integrity(doc)[0][0]["code"] == "DETACHED_DIMENSION_LABEL"
@@ -406,12 +409,32 @@ def test_delivery_and_chinese_command_reopen_identical_checked_bytes(tmp_path, b
         assert verified["readback_dwg_sha256"] == sha256(target.read_bytes()).hexdigest()
         assert report["bound_files"]["delivered_dwg"]["sha256"] == verified["readback_dwg_sha256"]
         actual = cad_cn.load(target, out / "independent")
+        assert actual.modelspace().query("DIMENSION").first.dxf.get("actual_measurement") == pytest.approx(120)
         assert not actual.layers.get("NoPlot").dxf.plot
         assert actual.header["$CECOLOR"] == 256
         for key in DIM_COLORS:
             assert follows_layer(actual.header["$" + key.upper()])
             assert follows_layer(actual.dimstyles.get("DIM").dxf.get(key))
         assert not inspect_sheet_integrity(actual)[0]
+
+
+def test_new_sheet_rejects_lost_measurement_cache_before_publishing(tmp_path, bundled_tools, monkeypatch):
+    src = tmp_path / "source.dxf"
+    _sheet().saveas(src)
+    load = cad_cn.load
+
+    def stale(path, folder):
+        doc = load(path, folder)
+        if path.suffix.lower() == ".dwg":
+            doc.modelspace().query("DIMENSION").first.dxf.actual_measurement = 0.0
+        return doc
+
+    monkeypatch.setattr(cad_cn, "load", stale)
+    out = tmp_path / "new"
+    result = _check(src, out, dwg=True)
+    assert result["status"] == "blocked"
+    assert any("原生标注缓存" in issue for issue in result["errors"])
+    assert not (out / "sheet.dwg").exists() and not (out / "sheet.dxf").exists()
 
 
 def test_studio_export_keeps_bylayer_after_recoloring_a_layer(tmp_path, bundled_tools):

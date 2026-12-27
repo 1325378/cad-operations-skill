@@ -196,6 +196,7 @@ def apply_annotations(
 
 def _set_sheet_measurement_factors(doc, plan: LayoutPlan, spans, spec: DrawingSpec) -> None:
     """Retain engineering lengths when model-space geometry was placed in paper millimetres."""
+    from cad_skill_core.dimension_labels import cache_generated_distance, use_measured_text
     scales = {view.name: view.scale for view in plan.views}
     shared = set(scales.values())
     dimensions = []
@@ -220,6 +221,9 @@ def _set_sheet_measurement_factors(doc, plan: LayoutPlan, spans, spec: DrawingSp
     factors = {factor for _, factor in dimensions}
     external = bool(spec.geometry.parameters.get("projected_from_3d_file"))
     if factors == {1.0} and not external:
+        for dimension, _ in dimensions:
+            use_measured_text(dimension)
+            cache_generated_distance(dimension)
         return
     generated = {entity.dxf.handle for entity, _ in dimensions}
     # Use DIMSTYLE where possible so DWG round trips retain the scale even in
@@ -247,6 +251,9 @@ def _set_sheet_measurement_factors(doc, plan: LayoutPlan, spans, spec: DrawingSp
                 if entity.dxf.text != "⌀" + f"{nominal:.2f}".rstrip("0").rstrip("."):
                     raise ValueError("Projected shaft diameter does not match printed value")
                 entity.dxf.text = "⌀<>"
+        else:
+            use_measured_text(entity)
+        cache_generated_distance(entity)
 
 
 def _emit_measure(

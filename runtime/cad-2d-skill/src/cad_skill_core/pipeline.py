@@ -34,6 +34,7 @@ from cad_skill_core.autocad.executor import (
     _sha256_windows_handle,
 )
 from cad_skill_core.documents.extract import extract_sources
+from cad_skill_core.drawing_effort import drawing_plan, plan_summary
 from cad_skill_core.fonts import (
     ResolvedFont,
     build_font_search_roots,
@@ -104,6 +105,7 @@ class PipelineResult:
     audit_path: Path
     enterprise_compliance_report: Mapping[str, object] | None = None
     published_sheet_scale: str | None = None
+    drawing_time_plan: dict[str, Any] | None = None
 
     @property
     def passed(self) -> bool:
@@ -125,6 +127,7 @@ class PipelineResult:
             "outputs": [str(p) for p in self.outputs],
             "dxf_path": self.dxf_path,
             "audit_path": str(self.audit_path),
+            **({"drawing_time_plan": self.drawing_time_plan} if self.drawing_time_plan else {}),
             "enterprise_compliance_report": (
                 dict(self.enterprise_compliance_report)
                 if self.enterprise_compliance_report is not None
@@ -751,13 +754,17 @@ def _run_staged_pipeline(
         for logical_name, artifact in source_artifacts.items()
     ]
     font_evidence = _font_evidence(repair)
+    effort = None
     try:
         _revalidate_canonical_materialization(paths, canonical_spec)
-        semantic_inventory = (
-            _semantic_inventory(repair.spec, repair.plan, repair.last_dxf)
-            if core_passed
-            else []
-        )
+        semantic_inventory = []
+        if core_passed:
+            drawing = ezdxf.readfile(repair.last_dxf)
+            semantic_inventory = _semantic_inventory(repair.spec, repair.plan, drawing)
+            effort = drawing_plan(
+                drawing, sheet=repair.spec.sheet.size,
+                views=len(repair.plan.views) if repair.plan is not None else None,
+            )
     except (OSError, ValueError, PipelineInputError) as error:
         canonical_spec.close()
         return _publication_failure_result(paths, str(error))
@@ -776,6 +783,7 @@ def _run_staged_pipeline(
             "evidence": font_evidence,
         },
         "semantic_inventory": semantic_inventory,
+        **({"drawing_time_plan": effort} if effort else {}),
         "dfm_audit": dfm_audit,
         "autocad": autocad,
         "provenance": {
@@ -846,6 +854,7 @@ def _run_staged_pipeline(
         destinations["audit.json"],
         enterprise_compliance_report=enterprise_compliance_report,
         published_sheet_scale=repair.spec.sheet.scale if core_passed else None,
+        drawing_time_plan=effort,
     )
 
 
@@ -1744,7 +1753,7 @@ def _font_evidence(repair) -> list[str]:
     return evidence
 
 
-def _semantic_inventory(spec: DrawingSpec, plan, dxf_path: Path) -> list[dict[str, object]]:
+def _semantic_inventory(spec: DrawingSpec, plan, document) -> list[dict[str, object]]:
     if plan is None:
         return []
     annotations = {item.annotation_id: item for item in plan.annotations}
@@ -1861,7 +1870,6 @@ def _semantic_inventory(spec: DrawingSpec, plan, dxf_path: Path) -> list[dict[st
         )
     material = spec.requirements.material
     if material is not None:
-        document = ezdxf.readfile(dxf_path)
         handles = resolve_material_handles(document, spec, plan)
         add("material", "material", handles, source_id=material.source_id)
     return records
@@ -2052,6 +2060,7 @@ def _chinese_report(status: str, audit: dict[str, object]) -> str:
         f"- 警告：{summary['warnings']}",
         f"- 信息：{summary['info']}",
         f"- AutoCAD：{audit['autocad']['status']}",
+        *([f"- {plan_summary(audit['drawing_time_plan'])}"] if audit.get("drawing_time_plan") else []),
         "",
         "## 问题明细",
         "",

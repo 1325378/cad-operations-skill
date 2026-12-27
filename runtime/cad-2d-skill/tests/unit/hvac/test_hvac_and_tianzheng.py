@@ -714,6 +714,9 @@ def test_hvac_cli_subcommands_omml_math_and_blocks(tmp_path: Path, capsys: pytes
     assert cli_main(["generate-hvac", "--model", str(model_json), "--base-dxf", str(clean_base), "--out", str(out_sheets), "--json"]) == 0
     gen_res = json.loads(capsys.readouterr().out)
     assert len(gen_res["sheets"]) == 4
+    plan = gen_res["drawing_time_plan"]
+    assert plan["sheet_sizes"] == {"A0": 1, "A1": 3}
+    assert plan["estimated_minutes"] == sum(s["drawing_time_plan"]["estimated_minutes"] for s in gen_res["sheets"])
     assert [s["sheet_key"] for s in gen_res["sheets"]] == ["plan_1f", "plan_2f", "axonometric", "notes_schedule"]
 
     capsys.readouterr()

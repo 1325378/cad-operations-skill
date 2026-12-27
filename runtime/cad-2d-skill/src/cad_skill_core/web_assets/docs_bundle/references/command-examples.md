@@ -1,8 +1,19 @@
 # Local command examples (CWD-independent `cad-skill` CLI)
 
-All commands below work from **any working directory** once `cad-2d-skill` (`2.17.0`) is installed (via `pip install` wheel or editable install).
+All commands below work from **any working directory** once `cad-2d-skill` (`2.17.2`) is installed (via `pip install` wheel or editable install).
 
 Keep source files read-only and use separate working and output directories. Use code for drafting, projection, revisions, annotations, previews and delivery. For DWG input or export, use LibreDWG by default. If a required converter is missing, request DXF input or deliver the available DXF and report the unverified DWG step.
+
+## Default delivery checks
+
+Check every final drawing automatically. The DXF and DWG writers handle optional library fields during export. For an external file without current results, run the first command and use the second only if fields remain or a separate copy was requested. Read the native dimension counts separately from text overrides. Geometry association needs independent testing.
+
+```text
+cad-skill clean-copy "drawing.dxf" --check-only --json
+cad-skill clean-copy "drawing.dwg" --out "new-delivery" --json
+```
+
+Use a new directory for each copy. The command preserves the original file and keeps the same filename. It handles standard ezdxf writer fields in ASCII DXF or AC1032 DWG up to 32 MiB. DWG requires the verified Windows bundle. Check the new file separately before formal delivery. Task records and audit logs stay unchanged.
 
 ## Mechanical sheets and approved references
 

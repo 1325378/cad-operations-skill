@@ -34,7 +34,7 @@ class InstallationTests(unittest.TestCase):
         packaged = m.BUNDLE / "skills" / self.guide
         packaged.parent.mkdir(parents=True)
         packaged.write_bytes(b"New guide")
-        self.new = {"schema": 1, "version": "2.17.0", "bundle_id": "CAD-Skill-2.17.0-Win64",
+        self.new = {"schema": 1, "version": "2.17.2", "bundle_id": "CAD-Skill-2.17.2-Win64",
                     "entries": {"cad-operations": "directory", self.guide: m.sha(b"New guide")},
                     "local_overrides": {}}
         self.old = {"schema": 1, "version": "2.16.1", "entries": {

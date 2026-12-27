@@ -395,6 +395,7 @@ def test_parametric_wwtp_generator_and_hydraulic_backwater_guard(tmp_path):
     # 1. Direct Python bundle & CLI script
     out_dir = tmp_path / "wwtp_out"
     bundle = generate_wwtp_hydraulic_bundle(spec, out_dir)
+    assert bundle["drawing_time_plan"]["sheet_sizes"] == {"A3": 1}
     assert bundle["status"] == "passed"
     assert bundle["hydraulic_audit"]["status"] == "passed"
     assert bundle["hydraulic_audit"]["total_gravity_head_loss_m"] > 0

@@ -145,8 +145,11 @@ def inspect_native_editability(doc, *, require_geometry: bool = True, allow_dime
         require_geometry = False
     if not geometries and (require_geometry or not native):
         findings.append({"code": "no_native_geometry"})
+    from ..dimension_labels import dimension_summary
+
     return {
         "passed": not findings,
+        "native_dimensions": dimension_summary(doc),
         "count_basis": "unique_reachable_stored_entities",
         "entity_counts": dict(counts),
         "native_entity_counts": dict(native),

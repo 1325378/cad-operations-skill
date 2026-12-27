@@ -26,7 +26,10 @@ def test_flange_sheet_projection(tmp_path, od, bore, thickness, pitch, holes, di
     spec = tmp_path / "spec.json"
     compile_spec_from_files([brief], enable_preferences=False, output_path=spec)
     task = tmp_path / "task"
-    run_task(spec, task, options=PipelineOptions(run_autocad=False))
+    result = run_task(spec, task, options=PipelineOptions(run_autocad=False))
+    effort = result.model_dump()["drawing_time_plan"]
+    assert effort["inputs"]["dimensions"] == 6 and effort["inputs"]["views"] == 3
+    assert "预估工时" in (task / "output/audit-report.md").read_text(encoding="utf-8")
     path = task / "output/drawing.dxf"
     doc = ezdxf.readfile(path)
     assert doc.units == 4
@@ -46,10 +49,20 @@ def test_flange_sheet_projection(tmp_path, od, bore, thickness, pitch, holes, di
     )
     dims = model.query("DIMENSION")
     assert len(dims) == 6
+    # Group 42 stores drawing distances. DIMLFAC is applied once for display.
+    assert all(e.dxf.get("actual_measurement") == pytest.approx(e.get_measurement()) for e in dims)
     assert sorted(e.get_measurement() * denominator for e in dims) == pytest.approx(
         sorted([od, od, thickness, pitch, diameter, bore]), abs=0.01,
     )
+    def printed(dim):
+        label, = dim.get_geometry_block().query("TEXT MTEXT")
+        return label.plain_text()
+
     assert sorted(e.dxf.text for e in dims) == sorted([
+        "⌀<>", "⌀<>", "⌀<>", "<>", "<>", f"{holes}×<>",
+    ])
+    assert all(d.override().get("dimlfac") == pytest.approx(denominator) for d in dims)
+    assert sorted(printed(e) for e in dims) == sorted([
         f"⌀{od}", f"⌀{od}", str(thickness), f"⌀{pitch}", f"{holes}×⌀{diameter}", f"⌀{bore}",
     ])
     # Left-view hole walls are projections of the plan, including the holes
@@ -67,13 +80,13 @@ def test_flange_sheet_projection(tmp_path, od, bore, thickness, pitch, holes, di
 
     # Both OD callouts are part of this three-view template. The one in
     # plan must extend from circle tangencies, not its bounding-box corners.
-    rim = next(d for d in dims if d.dxf.text == f"⌀{od}" and d.dxf.defpoint.y < top.extmin.y)
+    rim = next(d for d in dims if printed(d) == f"⌀{od}" and d.dxf.defpoint.y < top.extmin.y)
     for p, x in zip((rim.dxf.defpoint2, rim.dxf.defpoint3), (top.extmin.x, top.extmax.x)):
         assert (p.x, p.y) == pytest.approx((x, top.center.y))
     axes = model.query('LINE[layer=="CENTER"]')
     assert not any(abs(e.dxf.start.y - front.extmin.y) < 0.001
                    and abs(e.dxf.end.y - front.extmin.y) < 0.001 for e in axes)
-    pitch_dim = next(d for d in dims if d.dxf.text == f"⌀{pitch}")
+    pitch_dim = next(d for d in dims if printed(d) == f"⌀{pitch}")
     for p in (pitch_dim.dxf.defpoint2, pitch_dim.dxf.defpoint3):
         assert any(e.dxf.start.isclose(p) and e.dxf.end.x == pytest.approx(p.x) for e in axes)
     gate = run_visual_containment_gate(path)

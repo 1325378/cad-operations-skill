@@ -21,6 +21,7 @@ from ezdxf.document import Drawing
 from ezdxf.layouts import Modelspace
 
 from cad_skill_core.civil.symbols import attach_sheet_metadata
+from cad_skill_core.drawing_effort import drawing_plan
 from cad_skill_core.fonts.style_map import apply_generated_style_fonts
 from cad_skill_core.geometry.dxf_writer import mark_titleblock_item, save_dxf_deterministic
 
@@ -1237,6 +1238,7 @@ def generate_hvac_floor_plan_sheet(
 
     out = _save_hvac_dxf_atomic(doc, output_dxf_path)
     ret_p: dict[str, Any] = {
+        "drawing_time_plan": drawing_plan(doc, sheet="A1"),
         "dxf_path": str(out),
         "drawing_no": drawing_no,
         "sheet_title": sheet_title,
@@ -1826,6 +1828,7 @@ def generate_hvac_axonometric_sheet(
 
     out = _save_hvac_dxf_atomic(doc, output_dxf_path)
     ret_ax: dict[str, Any] = {
+        "drawing_time_plan": drawing_plan(doc, sheet="A0"),
         "dxf_path": str(out),
         "drawing_no": drawing_no,
         "sheet_bounds_mm": [0.0, 0.0, sheet_w, sheet_h],
@@ -2179,6 +2182,7 @@ def generate_hvac_notes_and_schedule_sheet(
 
     out = _save_hvac_dxf_atomic(doc, output_dxf_path)
     ret_ns: dict[str, Any] = {
+        "drawing_time_plan": drawing_plan(doc, sheet="A1"),
         "dxf_path": str(out),
         "drawing_no": drawing_no,
         "sheet_bounds_mm": [0.0, 0.0, sheet_w, sheet_h],

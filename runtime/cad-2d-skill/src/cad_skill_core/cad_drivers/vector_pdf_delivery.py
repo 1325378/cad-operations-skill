@@ -4368,6 +4368,7 @@ def _run_opensource_vector_delivery_verification_impl(
     dwg_sha: str | None = None
     rb_sha: str | None = None
     conversion_reused = False
+    verified_dimensions = None
     dwg_reopen_ok = False
     dxf_eq_ok = False
     layer_state_check = None
@@ -4401,6 +4402,8 @@ def _run_opensource_vector_delivery_verification_impl(
         from . import native_ops as _native_ops_mod
         from . import roundtrip as _rt_mod
         from .libredwg import encode_dwg, nonplot_layers_for_writer, stage_dxf as _stage_dxf_for_libredwg
+        from ..writer_copy import check_writer_fields
+        from ..dimension_labels import dimension_summary
         from .bylayer import ByLayerSelection
         from ._libredwg_dimdec import evidence_digest, resolve_dimdec
 
@@ -4844,12 +4847,22 @@ def _run_opensource_vector_delivery_verification_impl(
             with _LIBREDWG_CACHE_LOCK:
                 rt_cached_hit = _LIBREDWG_ROUNDTRIP_CACHE.get(rt_cache_key) if rt_cache_key is not None else None
             if rt_cached_hit is not None:
+                try:
+                    cached_readback = zlib.decompress(rt_cached_hit["rb_dxf_zlib"])
+                    check_writer_fields(cached_readback)
+                except (ValueError, zlib.error):
+                    # Reject stale exports before creating any staged files.
+                    with _LIBREDWG_CACHE_LOCK:
+                        _LIBREDWG_ROUNDTRIP_CACHE.pop(rt_cache_key, None)
+                    rt_cached_hit = None
+            if rt_cached_hit is not None:
                 conversion_reused = True
                 cand_dwg_p_hit = dwg_stage_root / "exported.dwg"
                 cand_dwg_p_hit.write_bytes(rt_cached_hit["dwg_bytes"])
                 _native_ops_mod._validate_dwg_header(cand_dwg_p_hit)
                 rb_hit_p = (reopen_dir / "readback.dxf").resolve()
-                rb_hit_p.write_bytes(zlib.decompress(rt_cached_hit["rb_dxf_zlib"]))
+                rb_hit_p.write_bytes(cached_readback)
+                del cached_readback
                 rb_sha = rt_cached_hit["rb_sha256"]
                 dwg_sha = rt_cached_hit["dwg_sha256"]
                 _check_delivery_file(rb_hit_p, rb_sha)
@@ -4858,6 +4871,9 @@ def _run_opensource_vector_delivery_verification_impl(
                     rb_hit_p, rb_sha, "readback", _private_drawing, _check_delivery_file,
                 )
                 bylayer.verify_readback(rb_doc)
+                verified_dimensions = dimension_summary(rb_doc)
+                if verified_dimensions != dimension_summary(src_doc):
+                    raise ValueError("缓存 DWG 的原生标注与当前源图不一致")
                 _check_delivery_file(src, src_sha)
                 published_dwg = _native_ops_mod._publish_output_safe(
                     cand_dwg_p_hit, out_root / f"{stem}.dwg", expected_sha256=dwg_sha
@@ -5039,7 +5055,15 @@ def _run_opensource_vector_delivery_verification_impl(
                                 before_doc=src_doc,
                                 after_doc=rb_doc,
                             )
-                        if eq_rep.status != "passed":
+                        writer_error = None
+                        try:
+                            check_writer_fields(worker_out["raw_rb_p"])
+                            verified_dimensions = dimension_summary(rb_doc)
+                            if verified_dimensions != dimension_summary(src_doc):
+                                raise ValueError("原生标注类型、数量或读数方式发生变化")
+                        except (OSError, ValueError) as exc:
+                            writer_error = str(exc)
+                        if eq_rep.status != "passed" or writer_error:
                             layer_state_check = _rt_mod._layer_state_check(eq_rep)
                             edit_geometry_check = _rt_mod._edit_geometry_check(eq_rep)
                             err_details = [
@@ -5047,6 +5071,8 @@ def _run_opensource_vector_delivery_verification_impl(
                                 for issue in eq_rep.issues
                                 if issue.severity == "error"
                             ]
+                            if writer_error:
+                                err_details.append(writer_error)
                             conv_dwg = {
                                 "status": "failed",
                                 "error_code": "verification-failed",
@@ -5144,6 +5170,15 @@ def _run_opensource_vector_delivery_verification_impl(
                         dwg_reopen_error = f"Reopened DWG failed DXF audit ({len(rb_audit.errors)} error(s))"
                 else:
                     dwg_reopen_ok = True
+                if dwg_reopen_ok and "_preverified_eq_rep" not in conv_dwg:
+                    try:
+                        check_writer_fields(rb_dxf)
+                        verified_dimensions = dimension_summary(rb_doc)
+                        if verified_dimensions != dimension_summary(src_doc):
+                            raise ValueError("DWG 回读后原生标注类型、数量或读数方式发生变化")
+                    except (OSError, ValueError) as exc:
+                        dwg_reopen_ok = False
+                        dwg_reopen_error = str(exc)
                 dxf_eq_ok = eq_rep.status == "passed"
                 layer_state_check = _rt_mod._layer_state_check(eq_rep)
                 edit_geometry_check = _rt_mod._edit_geometry_check(eq_rep)
@@ -5286,6 +5321,8 @@ def _run_opensource_vector_delivery_verification_impl(
             "conversion_reused": conversion_reused,
             "readback_dwg_sha256": dwg_sha if delivered_dwg is not None and dwg_reopen_ok else None,
             "readback_dxf_sha256": rb_sha if rb_dxf is not None else None,
+            **({"writer_fields_remaining": [], "native_dimensions": verified_dimensions}
+               if dwg_reopen_ok and verified_dimensions is not None else {}),
             **({"dimdec_evidence_sha256": evidence_digest(dimdec_evidence)} if dimdec_evidence else {}),
             "status": "passed" if dwg_reopen_ok else ("failed" if dwg_attempted else "pending_confirmation"),
             "summary": (

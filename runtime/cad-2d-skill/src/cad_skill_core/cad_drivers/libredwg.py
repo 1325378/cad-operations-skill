@@ -15,6 +15,21 @@ import ezdxf
 from ezdxf.math import Vec3
 
 _BINARY_DXF_SENTINEL = b"AutoCAD Binary DXF\r\n\x1a\x00"
+# LibreDWG 0.15 writes this exact DXF trailer for an empty 5-byte preview.
+# Feeding it back drops the empty stream until a subsequent ByLayer write.
+_EMPTY_PREVIEW = b"  0\r\nSECTION\r\n  2\r\nTHUMBNAILIMAGE\r\n 90\r\n        5\r\n310\r\n\r\n  0\r\nENDSEC\r\n"
+_EOF = b"  0\r\nEOF\r\n"
+
+
+def _encoder_bytes(raw: bytes) -> bytes:
+    from ..writer_copy import clean_dxf_bytes
+
+    if raw.startswith(_BINARY_DXF_SENTINEL):
+        return raw
+    cleaned, _ = clean_dxf_bytes(raw)
+    if cleaned.endswith(b"\r\n" + _EMPTY_PREVIEW + _EOF):
+        return cleaned[:-len(_EMPTY_PREVIEW + _EOF)] + _EOF
+    return cleaned
 
 
 def nonplot_layers_for_writer(doc, writer: Path) -> tuple[str, ...]:
@@ -31,6 +46,24 @@ def nonplot_layers_for_writer(doc, writer: Path) -> tuple[str, ...]:
 
 def encode_dwg(writer: Path, source: Path, target: Path, *, env: dict[str, str],
                timeout: float, nonplot: tuple[str, ...]) -> None:
+    """Use the same delivery policy for Studio, cad-cn and formal plotting.
+
+    The input can be the original drawing, even for an export with no dimensions.
+    Keep that file and all evidence bound to it unchanged.
+    """
+    raw = source.read_bytes()
+    cleaned = _encoder_bytes(raw)
+    if cleaned is raw:
+        _encode_private(writer, source, target, env=env, timeout=timeout, nonplot=nonplot)
+        return
+    with tempfile.TemporaryDirectory(prefix="drawing-copy-", dir=target.parent) as folder:
+        private = Path(folder) / "input.dxf"
+        private.write_bytes(cleaned)
+        _encode_private(writer, private, target, env=env, timeout=timeout, nonplot=nonplot)
+
+
+def _encode_private(writer: Path, source: Path, target: Path, *, env: dict[str, str],
+                    timeout: float, nonplot: tuple[str, ...]) -> None:
     """Encode a private candidate. The caller must still reopen and verify it."""
     def convert(destination: Path) -> None:
         subprocess.run(

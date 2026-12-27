@@ -35,7 +35,8 @@ def test_bearing_cap_keeps_one_closed_outline_and_one_spigot_target(tmp_path):
     msp = doc.modelspace()
     dims = list(msp.query("DIMENSION"))
     assert len(dims) == 6
-    dim, = [e for e in dims if e.dxf.text == "⌀90"]
+    dim, = [d for d in dims if [e.plain_text() for e in d.get_geometry_block().query("TEXT MTEXT")] == ["⌀90"]]
+    assert dim.dxf.text == "⌀<>"
     p, q = dim.dxf.defpoint2, dim.dxf.defpoint3
     assert dim.dxf.angle == 0 and dim.get_measurement() == pytest.approx(90)
     assert (q.x - p.x, q.y - p.y) == pytest.approx((90, 0))

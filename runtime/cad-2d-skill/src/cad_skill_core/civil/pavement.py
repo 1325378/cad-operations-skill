@@ -10,6 +10,7 @@ from typing import Any
 import ezdxf
 from ezdxf.enums import TextEntityAlignment
 
+from cad_skill_core.drawing_effort import drawing_plan
 from cad_skill_core.dxf_metadata import save_dxf
 from cad_skill_core.fonts.style_map import apply_generated_style_fonts, build_auto_style_font_map
 from cad_skill_core.revision.common import sha256_file
@@ -315,6 +316,7 @@ def generate_pavement_bundle(
     audit_json_path = output_dir / "audit.json"
     audit_payload = {
         "domain": "pavement",
+        "drawing_time_plan": drawing_plan(reopened),
         "status": status,
         "ezdxf_audit_errors": len(ez_audit.errors),
         "entity_count": sum(type_counts.values()),
@@ -334,6 +336,7 @@ def generate_pavement_bundle(
     return {
         "status": status,
         "artifacts": artifacts,
+        "drawing_time_plan": audit_payload["drawing_time_plan"],
         "preview_png_path": png_path,
         "audit_summary": {
             "errors": len(ez_audit.errors),

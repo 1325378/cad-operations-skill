@@ -8,6 +8,8 @@ from pathlib import Path
 import sys
 from typing import Any, TYPE_CHECKING, Sequence
 
+from .drawing_effort import combined_plan, plan_summary
+
 if TYPE_CHECKING:
     from .pipeline import PipelineResult
 
@@ -588,6 +590,12 @@ def _parser() -> argparse.ArgumentParser:
             autocad.add_argument("--no-autocad", action="store_false", dest="run_autocad")
             command.set_defaults(run_autocad=False)
             command.add_argument("--autocad-path", type=Path)
+    copy = commands.add_parser("clean-copy", help="检查图纸写入字段或生成独立交付副本")
+    copy.add_argument("source", type=Path, help="文本 DXF 或 AC1032 DWG")
+    target = copy.add_mutually_exclusive_group(required=True)
+    target.add_argument("--out", type=Path, help="尚不存在的交付目录，保留原文件名")
+    target.add_argument("--check-only", action="store_true", help="只检查，不生成副本")
+    copy.add_argument("--json", action="store_true", dest="as_json")
     from .drawing_time_cli import add_time_options
     add_time_options(commands)
     return parser
@@ -614,7 +622,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     from .drawing_time_cli import cli_choice
 
     try:
-        created, duration = cli_choice(arguments, interactive=argv is None)
+        created, duration = cli_choice(arguments)
         with drawing_time(created_at=created, drawing_duration=duration) as requested:
             if arguments.command == "drawing-time":
                 from .drawing_time_io import check_times, prepare_checked_dxf
@@ -636,6 +644,42 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _dispatch(arguments: argparse.Namespace) -> int:
+    if arguments.command == "plan-time":
+        from .drawing_time_cli import time_plan
+
+        try:
+            plan = time_plan(arguments)
+        except (ValueError, OSError, OverflowError) as error:
+            _write_error(str(error), arguments.as_json)
+            return 2
+        if arguments.as_json:
+            print(_stable_json({"command": "plan-time", "status": "ok", "drawing_time_plan": plan}))
+        else:
+            print(plan_summary(plan))
+        return 0
+    if arguments.command == "clean-copy":
+        from .delivery_copy import delivery_copy
+
+        try:
+            result = delivery_copy(arguments.source, arguments.out)
+        except (ValueError, OSError, OverflowError) as exc:
+            _write_error(str(exc), arguments.as_json)
+            return 2
+        if arguments.as_json:
+            print(_stable_json(result))
+        else:
+            fields = "、".join(result["writer_fields_detected"]) or "无"
+            print(plan_summary(result["drawing_time_plan"]))
+            print(f"可清理的写入字段为 {fields}")
+            dims = result["native_dimensions"]
+            print(f"原生尺寸 {dims['count']} 个，自动读数 {dims['measured']} 个，"
+                  f"文字覆盖 {dims['overridden']} 个，隐藏读数 {dims['suppressed']} 个。"
+                  "未验证轮廓联动。")
+            if arguments.out:
+                action = "原样复制" if result["byte_identical"] else "已清理并核对"
+                print(f"{action}，交付副本位于 {result['output_path']}")
+            print("原图和后台记录保持不变。")
+        return 0
     if arguments.command == "validate-spec":
         return _validate_spec(arguments.path, arguments.as_json)
     if arguments.command in {"doctor", "review", "check-comments"}:
@@ -792,6 +836,8 @@ def _revision_command(arguments: argparse.Namespace) -> int:
                   f"id={entity['id']} {_stable_json(entity['geometry'])}")
     else:
         print(f"status: {result['status']}")
+        if result.get("drawing_time_plan"):
+            print(plan_summary(result["drawing_time_plan"]))
         if result["dry_run"]:
             print("dry run: verified; no output published")
         else:
@@ -1943,6 +1989,7 @@ def _industry_and_suite_command(arguments: argparse.Namespace) -> int:
             payload = {
                 "command": "generate-sld",
                 "status": bundle["status"],
+                "drawing_time_plan": bundle.get("drawing_time_plan"),
                 "artifacts": bundle["artifacts"],
                 "audit_summary": bundle["audit_summary"],
                 "process": bundle["process"],
@@ -1993,6 +2040,7 @@ def _industry_and_suite_command(arguments: argparse.Namespace) -> int:
             payload_pv = {
                 "command": "generate-pavement",
                 "status": bundle_p["status"],
+                "drawing_time_plan": bundle_p.get("drawing_time_plan"),
                 "artifacts": bundle_p["artifacts"],
                 "audit_summary": bundle_p["audit_summary"],
             }
@@ -2162,6 +2210,9 @@ def _industry_and_suite_command(arguments: argparse.Namespace) -> int:
                 "command": "generate-hvac",
                 "status": "succeeded" if ok_gh else "failed",
                 "sheets": sheets_out,
+                "drawing_time_plan": combined_plan({
+                    s["sheet_key"]: s["drawing_time_plan"] for s in sheets_out if s.get("drawing_time_plan")
+                }),
                 "topology_validation": topo_post,
                 "audit_summary": {
                     "overall_passed": audit_post.get("overall_passed"),
@@ -2271,6 +2322,7 @@ def _industry_and_suite_command(arguments: argparse.Namespace) -> int:
             "status": "passed" if ok else "failed",
             "calculation_status": suite_res.get("calculation_status"),
             "drawing_count": len(suite_res.get("sheets", [])),
+            "drawing_time_plan": suite_res.get("drawing_time_plan"),
             "calculation_json_path": suite_res.get("calculation_report_path"),
             "calculation_book_path": suite_res.get("calculation_book_path"),
             "manifest_path": suite_res.get("manifest_path"),
@@ -2523,10 +2575,15 @@ def _write_result(command: str, result: PipelineResult, as_json: bool) -> None:
         "status": result.status,
         "task_dir": str(result.task_dir),
     }
+    plan = getattr(result, "drawing_time_plan", None)
+    if plan is not None:
+        payload["drawing_time_plan"] = plan
     if as_json:
         print(_stable_json(payload))
         return
     print(f"status: {result.status}")
+    if plan is not None:
+        print(plan_summary(plan))
     print(f"task: {result.task_dir}")
     print(f"audit: {result.audit_path}")
     for path in result.outputs:
