@@ -1533,7 +1533,10 @@ def create_mcp_http_app(
     @app.get("/", response_class=HTMLResponse)
     @app.get("/showcase", response_class=HTMLResponse)
     def web_showcase(lang: str | None = None) -> HTMLResponse:
-        return HTMLResponse(content=render_showcase_html(initial_lang=lang or "zh"), headers=_HTML_SECURITY_HEADERS)
+        # Browser navigation cannot attach the API's Bearer header. Keep the
+        # editor private on protected instances and link its public guide.
+        html = render_showcase_html(initial_lang=lang or "zh", editor_available=not app.state.api_key_required)
+        return HTMLResponse(content=html, headers=_HTML_SECURITY_HEADERS)
 
     from .sw_studio import register_solidworks
     register_solidworks(app, sandbox, _HTML_SECURITY_HEADERS)
@@ -1541,6 +1544,10 @@ def create_mcp_http_app(
     @app.get("/studio", response_class=HTMLResponse)
     def web_studio(zone: str | None = None, tab: str | None = None) -> HTMLResponse:
         html = render_studio_html(initial_zone=zone, initial_tab=tab)
+        if app.state.api_key_required:
+            html = html.replace('href="/solidworks"', 'href="/references/solidworks-mcp.md"').replace(
+                "SOLIDWORKS 工作树 ↗", "SOLIDWORKS 工作树说明 ↗"
+            )
         headers = {
             **_HTML_SECURITY_HEADERS,
             "Content-Security-Policy": build_studio_csp_header(html),

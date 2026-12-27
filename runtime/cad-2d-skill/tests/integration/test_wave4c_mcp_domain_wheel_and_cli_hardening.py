@@ -52,7 +52,7 @@ def _load_sync_script():
     return mod
 
 
-def _make_clean_part_dxf(path: Path) -> Path:
+def _make_part_dxf(path: Path, *, dimension_text: str = "<>", use_setup_scale: bool = False) -> Path:
     doc = ezdxf.new("R2018", setup=True)
     doc.units = 4
     doc.header["$INSUNITS"] = 4
@@ -71,7 +71,9 @@ def _make_clean_part_dxf(path: Path) -> Path:
         base=(60.0, -15.0),
         p1=(0.0, 0.0),
         p2=(120.0, 0.0),
-        text="Ø40 H7/g6",
+        text=dimension_text,
+        # EZDXF's example style applies a 100x factor. This part is drawn in mm.
+        override={} if use_setup_scale else {"dimlfac": 1.0},
         dxfattribs={"layer": "DIM"},
     )
     dim.render()
@@ -206,7 +208,7 @@ def test_r3_13_wheel_mode_blocks_cwd_scripts_hijack_and_cli_promote_case_travers
         industry_adapters._load_script_module("../evil.py", "_bad_mod")
 
     # CLI `--promote-case` traversal & symlink guards
-    sample_dxf = _make_clean_part_dxf(tmp_path / "sample_part.dxf")
+    sample_dxf = _make_part_dxf(tmp_path / "sample_part.dxf")
     vault_dir = tmp_path / "reg_vault"
     vault_dir.mkdir(parents=True)
     outside_target = tmp_path / "outside_victim"
@@ -256,11 +258,35 @@ def test_r3_13_wheel_mode_blocks_cwd_scripts_hijack_and_cli_promote_case_travers
         assert sentinel.read_text(encoding="utf-8") == "intact"
 
 
+@pytest.mark.parametrize(
+    ("label", "use_setup_scale", "wrong_value"),
+    [("Ø40 H7/g6", False, 40), ("<>", True, 12000)],
+    ids=["bore-label-on-width", "hundredfold-setup-scale"],
+)
+def test_cli_blocks_wrong_width_before_creating_delivery(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], label: str, use_setup_scale: bool, wrong_value: int
+) -> None:
+    """A 120 mm width must match both the source text and the rendered dimension."""
+    part = _make_part_dxf(tmp_path / "bracket_part.dxf", dimension_text=label, use_setup_scale=use_setup_scale)
+    rc = cli.main(["acceptance", str(part), "--tier", "delivery", "--driver", "opensource", "--json"])
+    report = json.loads(capsys.readouterr().out)
+    checks = {item["id"]: item for item in report["checks"]}
+    assert rc == 1 and report["status"] == "failed"
+    mismatches = checks["geometry_and_dimension_truth"]["evidence"]["dimension_geometry_mismatches"]
+    assert any(
+        item.get("displayed_value") == wrong_value
+        and item.get("measured_geometry_value", item.get("measured_value")) == 120
+        for item in mismatches
+    )
+    assert checks["formal_dwg_pdf_delivery"]["evidence"]["blocked_before_export"] is True
+    assert not (part.parent / "bracket_part_delivery").exists()
+
+
 def test_r3_14_and_p2_3_cli_delivery_persistence_exit_codes_and_wired_flags(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Verify formal delivery persistence, honest exit codes, and newly wired CLI flags."""
-    part_dxf = _make_clean_part_dxf(tmp_path / "delivery_ws" / "bracket_part.dxf")
+    part_dxf = _make_part_dxf(tmp_path / "delivery_ws" / "bracket_part.dxf")
 
     # 1. `acceptance --tier delivery --driver opensource` WITHOUT `--run-native` or `--delivery-dir`
     #    must persist `<stem>_delivery/` on disk (never lost in a TemporaryDirectory!)

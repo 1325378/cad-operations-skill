@@ -13,11 +13,18 @@ _TAG_HTML_I18N_RE = re.compile(
 )
 
 
-def render_showcase_html(*, initial_lang: str = "zh") -> str:
+def render_showcase_html(*, initial_lang: str = "zh", editor_available: bool = True) -> str:
     """Return self-contained bilingual 4-zone CAD sample catalog & showcase portal HTML."""
 
     lang_code = "en" if str(initial_lang).lower().startswith("en") else "zh"
-    html = _SHOWCASE_HTML_TEMPLATE
+    editor = (
+        '<a class="studio-link" href="/solidworks" data-zh="打开 SOLIDWORKS 工作树 →" '
+        'data-en="Open the SOLIDWORKS feature tree →">打开 SOLIDWORKS 工作树 →</a>'
+        if editor_available else
+        '<a class="doc-link" href="../references/solidworks-mcp.md" data-zh="查看 SOLIDWORKS 工作树说明 →" '
+        'data-en="Read the SOLIDWORKS feature tree guide →">查看 SOLIDWORKS 工作树说明 →</a>'
+    )
+    html = _SHOWCASE_HTML_TEMPLATE.replace("<!--SOLIDWORKS_LINK-->", editor)
     if lang_code == "en":
         html = html.replace('<html lang="zh-CN">', '<html lang="en">', 1)
         html = html.replace('const INITIAL_LANG = "zh";', 'const INITIAL_LANG = "en";', 1)
@@ -888,7 +895,7 @@ _SHOWCASE_HTML_TEMPLATE = r"""<!DOCTYPE html>
               <div>
                 <h4 data-zh="三维建模与 3D→2D 投影联动" data-en="3D Watertight Modeling &amp; 2D Projection">三维建模与 3D→2D 投影联动</h4>
                 <p data-zh="导出 STEP、STL 和 GLB。Windows 整合包还可连接已打开的 SOLIDWORKS，按工作树创建原生零件。" data-en="Export STEP, STL and GLB. The Windows bundle can also create parts in a running SOLIDWORKS session.">导出 STEP、STL 和 GLB。Windows 整合包还可连接已打开的 SOLIDWORKS，按工作树创建原生零件。</p>
-                <a class="doc-link" href="/solidworks" data-zh="打开 SOLIDWORKS 工作树 →" data-en="Open the SOLIDWORKS feature tree →">打开 SOLIDWORKS 工作树 →</a>
+                <!--SOLIDWORKS_LINK-->
               </div>
             </div>
             <div class="feat-card">

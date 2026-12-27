@@ -267,4 +267,5 @@ def test_static_editor_has_single_self_contained_script_and_no_remote_requiremen
     assert res.text.count("<script>") == 1 and "/*__" not in res.text
     assert "src=\"http" not in res.text and "href=\"https://" not in res.text
     assert 'href="/solidworks"' in web.get("/studio").text
+    assert 'href="/solidworks"' in web.get("/showcase").text
     assert 'href="/solidworks"' in web.get("/studio?zone=mech&tab=model3d").text

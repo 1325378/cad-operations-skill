@@ -26,6 +26,8 @@ def test_unified_showcase_portal_bilingual_switch_and_zero_404_links(tmp_path):
     docs_index = REPO_ROOT / "docs" / "index.html"
     assert docs_index.is_file()
     assert docs_index.read_text(encoding="utf-8") == render_showcase_html(initial_lang="zh")
+    # Static hosts have no /solidworks endpoint. Studio links use the launch guide there.
+    assert 'class="studio-link" href="/solidworks"' in render_showcase_html(initial_lang="zh")
 
     # Enable api_key to verify public portal, docs, examples & showcase media still load cleanly
     app = create_mcp_http_app(tmp_path / "web_v2_12_ws", api_key="secret-test-key")
@@ -37,6 +39,12 @@ def test_unified_showcase_portal_bilingual_switch_and_zero_404_links(tmp_path):
         assert root_resp.status_code == 200
         assert showcase_resp.status_code == 200
         assert root_resp.text == showcase_resp.text
+        assert 'href="/solidworks"' not in showcase_resp.text
+        assert "查看 SOLIDWORKS 工作树说明" in showcase_resp.text
+        assert 'href="/references/solidworks-mcp.md"' in client.get("/studio").text
+        assert client.get("/solidworks").status_code == 401
+        assert client.get("/api/v1/solidworks/examples").status_code == 401
+        assert client.get("/solidworks", headers={"Authorization": "Bearer secret-test-key"}).status_code == 200
         sh_html = showcase_resp.text
         assert "机械、土木、环保与电气 CAD 出图和改图" in sh_html
         assert "Mechanical, civil, environmental and electrical CAD drafting and revision" in sh_html
