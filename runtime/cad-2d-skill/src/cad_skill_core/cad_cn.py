@@ -612,18 +612,14 @@ def run(args):
             raise ValueError("输入已变化，中止")
         candidate_sha = sha(candidate)
         if args.dwg and not errors:
-            result = convert_dxf_to_dwg_verified(candidate,stage/"encoded",libredwg_only=True)
+            result = convert_dxf_to_dwg_verified(
+                candidate, stage/"encoded", libredwg_only=True, preserve_default_color=True,
+            )
             if result["status"]!="succeeded":
                 errors.append(result.get("message_zh","DWG 转换失败"))
             else:
-                from cad_skill_core.cad_drivers.native_ops import _find_libredwg_cli
-
                 dwg = Path(result["dwg_path"])
                 requested = ByLayerSelection.from_drawing(doc, include_default=True)
-                writer = _find_libredwg_cli("dxf2dwg")
-                if writer is None:
-                    raise ValueError("转换期间丢失 LibreDWG 编码器")
-                requested.preserve_candidate(dwg, writer)
                 verified_sha = sha(dwg)
                 reopened = load(dwg,stage/"read")
                 report["readback"] = audit(reopened,args.minimum,args.require,pending,errors,args.generated,

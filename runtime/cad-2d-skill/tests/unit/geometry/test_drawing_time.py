@@ -364,8 +364,8 @@ def test_writing_dwg_uses_time_checked_copy_but_audit_does_not(template_dates, t
     assert "source_time_corrections" not in cad_cn.run(args)
     converted = []
 
-    def inspect_input(source, folder, *, libredwg_only):
-        assert source != template_dates and libredwg_only
+    def inspect_input(source, folder, *, libredwg_only, preserve_default_color):
+        assert source != template_dates and libredwg_only and preserve_default_color
         converted.append(read_times(source))
         return {"status": "failed", "message_zh": "conversion stopped by test"}
 

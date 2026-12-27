@@ -1968,6 +1968,7 @@ def create_mcp_http_app(
                     raise HTTPException(status_code=409, detail="图纸已更新，请刷新当前版本后重新导出。")
                 conv = convert_dxf_to_dwg_verified(
                     source_copy, out_dir, output_stem="exported_cad", work_dir=Path(temp) / "work",
+                    preserve_default_color=True,
                 )
         except HTTPException:
             shutil.rmtree(exp_dir, ignore_errors=True)

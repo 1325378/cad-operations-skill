@@ -345,6 +345,38 @@ def test_explicit_color_selection_preserves_fixed_template_exceptions():
         requested.verify_readback(doc)
 
 
+@pytest.mark.parametrize("lost", ["CECOLOR", "DIMCLRD", "DIMCLRE", "DIMCLRT"])
+def test_direct_export_blocks_lost_bylayer_before_publication(tmp_path, monkeypatch, lost):
+    doc = _sheet()
+    cad_cn.normalize(doc, [], [])
+    src = tmp_path / "source.dxf"
+    doc.saveas(src)
+    original = src.read_bytes()
+
+    def stage(source, folder, **options):
+        p = folder / "stage.dwg"
+        p.write_bytes(b"AC1032" + bytes(256))
+        return {"status": "succeeded", "driver_id": "libredwg", "dwg_path": str(p)}
+
+    def readback(dwg, folder, **options):
+        after = ezdxf.readfile(src)
+        if lost == "CECOLOR":
+            after.header["$CECOLOR"] = 0
+        else:
+            after.dimstyles.get("DIM").dxf.set(lost.lower(), 0)
+        folder.mkdir()
+        after.saveas(folder / "roundtrip.dxf")
+        return {"status": "succeeded", "dxf_path": str(folder / "roundtrip.dxf")}
+
+    monkeypatch.setattr(native_ops, "_write_dwg_candidate", stage)
+    monkeypatch.setattr(native_ops, "convert_dwg_to_dxf_verified", readback)
+    out = tmp_path / "out"
+    result = native_ops.convert_dxf_to_dwg_verified(src, out)
+    assert result["status"] == "failed" and result["error_code"] == "verification-failed"
+    assert lost in result["message_zh"]
+    assert src.read_bytes() == original and not list(out.glob("*.dwg"))
+
+
 @pytest.fixture
 def bundled_tools(monkeypatch):
     writer = native_ops._find_libredwg_cli("dxf2dwg")
@@ -380,6 +412,34 @@ def test_delivery_and_chinese_command_reopen_identical_checked_bytes(tmp_path, b
             assert follows_layer(actual.header["$" + key.upper()])
             assert follows_layer(actual.dimstyles.get("DIM").dxf.get(key))
         assert not inspect_sheet_integrity(actual)[0]
+
+
+def test_studio_export_keeps_bylayer_after_recoloring_a_layer(tmp_path, bundled_tools):
+    import base64
+    from fastapi.testclient import TestClient
+    from cad_skill_core.mcp.http_app import create_mcp_http_app
+
+    doc = _sheet()
+    cad_cn.normalize(doc, [], [])
+    doc.layers.get("标注线").color = 5
+    doc.modelspace().add_line((6, 10), (18, 10), dxfattribs={"layer": "标注线"})
+    src = tmp_path / "part.dxf"
+    doc.saveas(src)
+    with TestClient(create_mcp_http_app(tmp_path / "web")) as client:
+        upload = client.post("/api/v1/uploads", json={
+            "filename": src.name, "content_base64": base64.b64encode(src.read_bytes()).decode("ascii"),
+        })
+        assert upload.status_code == 200, upload.text
+        result = client.post("/api/v1/tasks/export-dwg", json={"dxf_path": upload.json()["uploaded_path"]})
+        assert result.status_code == 200, result.text
+        item = result.json()["artifacts"][0]
+        dwg = Path(item["path"])
+        assert sha256(dwg.read_bytes()).hexdigest() == item["sha256"]
+        reopened = cad_cn.load(dwg, tmp_path / "readback-web")
+    assert reopened.layers.get("标注线").color == 5
+    assert follows_layer(reopened.header.get("$CECOLOR"))
+    assert all(follows_layer(reopened.dimstyles.get("DIM").dxf.get(name)) for name in DIM_COLORS)
+    assert any(e.dxf.layer == "标注线" and follows_layer(e.dxf.color) for e in reopened.modelspace().query("LINE"))
 
 
 def test_drift_in_readback_cannot_publish_or_enter_the_cache(tmp_path, monkeypatch, bundled_tools):

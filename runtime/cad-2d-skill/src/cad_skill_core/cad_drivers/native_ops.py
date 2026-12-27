@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from typing import TYPE_CHECKING
 
 from cad_skill_core.dxf_metadata import save_dxf
 from cad_skill_core.autocad.models import _reject_reparse_components, _safe_filename_stem
@@ -25,6 +26,10 @@ from .models import (
 )
 from .registry import select_preferred_installation
 from .vendors import build_console_command, build_oda_command
+
+if TYPE_CHECKING:
+    from ezdxf.document import Drawing
+    from .bylayer import ByLayerSelection
 
 
 def _get_base_exec():
@@ -522,7 +527,7 @@ def _validate_dwg_header(path: Path) -> str:
     return magic.decode("ascii")
 
 
-def _validate_dxf_file(path: Path) -> None:
+def _validate_dxf_file(path: Path) -> Drawing:
     from cad_skill_core.dxf_safety import read_dxf_private
 
     if not path.is_file() or path.stat().st_size == 0:
@@ -531,6 +536,7 @@ def _validate_dxf_file(path: Path) -> None:
     audit = doc.audit()
     if audit.has_errors:
         raise ValueError(f"DXF audit reported {len(audit.errors)} error(s): {path}")
+    return doc
 
 
 def _minimal_driver_env(stage: Path, installation: NativeCADInstallation) -> dict[str, str]:
@@ -1447,6 +1453,7 @@ def _write_dwg_candidate(
     work_dir: Path | None = None,
     timeout_seconds: float = 120.0,
     libredwg_only: bool = True,
+    bylayer: ByLayerSelection | None = None,
 ) -> dict[str, object]:
     """Write a DWG candidate into a private staging directory."""
 
@@ -1530,6 +1537,8 @@ def _write_dwg_candidate(
                     dxf2dwg_exe, staged_in, cand_dwg, env=_minimal_cli_tool_env(stg_p, dxf2dwg_exe),
                     timeout=timeout_seconds, nonplot=nonplot_layers_for_writer(candidate, dxf2dwg_exe),
                 )
+                if bylayer is not None:
+                    bylayer.preserve_candidate(cand_dwg, dxf2dwg_exe, timeout=timeout_seconds)
                 hdr = _validate_dwg_header(cand_dwg)
                 dimension_count = check_native_dimensions(
                     src, cand_dwg, _find_libredwg_cli("dwg2dxf"), timeout_seconds
@@ -1571,15 +1580,18 @@ def convert_dxf_to_dwg_verified(
     work_dir: Path | None = None,
     timeout_seconds: float = 120.0,
     libredwg_only: bool = True,
+    preserve_default_color: bool = False,
 ) -> dict[str, object]:
     """Publish only after a full DWG→DXF readback and comparison with the source."""
+    from cad_skill_core.dxf_safety import read_dxf_private
     from cad_skill_core.revision.common import sha256_file
+    from .bylayer import ByLayerSelection
     from .roundtrip import verify_dxf_structural_equivalence
 
     _checked_output_stem(output_stem)
     src = Path(input_dxf).resolve(strict=True)
     source_sha = sha256_file(src)
-    _validate_dxf_file(src)
+    bylayer = ByLayerSelection.from_drawing(_validate_dxf_file(src), include_default=preserve_default_color)
     out = Path(output_dir).resolve()
     work = Path(work_dir).resolve() if work_dir is not None else out / ".dwg_work"
     work.mkdir(parents=True, exist_ok=True)
@@ -1587,7 +1599,7 @@ def convert_dxf_to_dwg_verified(
         stage = Path(temporary)
         candidate = _write_dwg_candidate(
             src, stage, output_stem=output_stem, work_dir=stage / "write", timeout_seconds=timeout_seconds,
-            libredwg_only=libredwg_only,
+            libredwg_only=libredwg_only, bylayer=bylayer,
         )
         if candidate["status"] != "succeeded":
             return candidate
@@ -1600,6 +1612,8 @@ def convert_dxf_to_dwg_verified(
             if reopened["status"] != "succeeded":
                 raise ValueError(reopened["message_zh"])
             readback = Path(str(reopened["dxf_path"]))
+            if bylayer.header or bylayer.styles:
+                bylayer.verify_readback(read_dxf_private(readback))
             report = verify_dxf_structural_equivalence(src, readback, compare_edit_geometry=True)
             if report.status != "passed":
                 err_details = [
